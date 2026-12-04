@@ -2,7 +2,7 @@
 
 # 驱动状态
 
-状态：`ACCEPTED` 已有真机基线验证；`PARTIAL` 部分路径已验证；`DEPLOYED` 已在真机绑定但无专项验收矩阵；`OFFLINE` 仅主机/离线验证。
+状态：`ACCEPTED` 已有真机基线验证；`PARTIAL` 部分路径已验证；`DEPLOYED` 已在真机绑定但无专项验收矩阵；`OFFLINE` 仅主机/离线验证；`RESEARCHING` 已发布与设备无关的核心模块，待真机验证。
 
 ## 已发布驱动 - MIT
 
@@ -32,6 +32,7 @@
 | `uke-pen` | ACCEPTED | 集成手写笔 HID 驱动，融合 Novatek 触控面板手笔帧与 BLE 压感上报。 | `ACPI\UKEP0001` | Host tests pass (335+114 assertions + bridge 60 assertions); PnP status 0 (1.0.0.7); ~310 Hz high-resolution polling, sub-channel slope interpolation, real BLE pressure, hover/tip transitions, and hardened UkePenBridge verified on device. |
 | `uke-camera` | PARTIAL | SM7675 双摄 KMDF 驱动，支持后摄 OV13B10 与前摄 OV08D10 原生上电读 ID 及后摄 Stage 1 MIPI CSI-2 RAW10 实机抓帧。 | `ACPI\UKEC0001` | Host tests pass (448 assertions); PnP status 0 (1.0.0.12); native Windows bring-up and chip-ID reads verified for Rear OV13B10 (0x560D42) and Front OV08D10 (0x560847), plus live Rear OV13B10 Stage 1 MIPI CSI-2 4-lane D-PHY RAW10 DMA capture (2104x1184, CSIPHY1 -> CSID-Lite0 -> IFE-Lite0 Bus-WR WM0 -> CAMNOC CPAS Q-Channel -> apps_smmu, crc_err=0, stats_ecc=0, color-bar and real-scene frames) with consecutive capture/read-ID stability. Front OV08D10 streaming and AVStream camera interface remain open. |
 
+| `uke-gpu` | RESEARCHING | Adreno 732 WDDM GPU 核心（与设备无关的模块）。 | 无（本次不发布设备节点） | `UKE_GPU_HOST_TEST=PASS`（12 个 host 测试，/W4 /WX /std:c11；484 项断言）。不做真机 GPU 验证声明。 |
 ## GPL 组件
 
 | 组件 | 许可证 | 状态 | 说明 | 验证 |
@@ -43,4 +44,3 @@
 | 驱动 | 状态 | 原因 |
 |---|---|---|
 | `uke-display` | FAILED_POST_START | KMDOD install failed with Problem 43; based on the Microsoft MS-PL KMDOD sample. Excluded from the first release; if published later, use a separate MS-PL directory and keep its notice. |
-| `uke-gpu` | RESEARCHING | Active GPU bring-up with large offline research and Mesa reference material. Not hardware-validated. Excluded from the release. |

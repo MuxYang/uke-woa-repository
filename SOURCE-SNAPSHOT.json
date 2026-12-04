@@ -1,8 +1,8 @@
 {
-  "generated_at": "2026-12-04T11:29:44",
+  "generated_at": "2026-12-04T11:37:29",
   "woa_root": "E:\\!PROJECT_MIPAD7_WINARM\\WoA",
   "repo_root": "E:\\!PROJECT_MIPAD7_WINARM\\opensource\\uke-woa-repository",
-  "file_count": 264,
+  "file_count": 319,
   "files": [
     {
       "path": ".gitattributes",
@@ -49,8 +49,8 @@
     {
       "path": "docs/driver-status.md",
       "source": "generated:driver-status",
-      "bytes": 6301,
-      "sha256": "83e956989530739318759a8311bc2378f2a2be152fc315606c0159a276513d51"
+      "bytes": 6499,
+      "sha256": "3e3d0a6cf06fbab9da6bd57ff18e96efead5472a794b74fc2657f335b0c303be"
     },
     {
       "path": "docs/firmware.md",
@@ -85,8 +85,8 @@
     {
       "path": "docs/zh-CN/driver-status.md",
       "source": "generated:driver-status-zh",
-      "bytes": 6876,
-      "sha256": "9c4f7b757b4470364ae101e0615dc7bc25c4b55ff833b758d83200ac401e5d40"
+      "bytes": 7088,
+      "sha256": "ceb8862e0c00e2d8c808592d3df5a51950963a7eff3051b8a2ec6d1c1e569b6e"
     },
     {
       "path": "docs/zh-CN/firmware.md",
@@ -471,6 +471,336 @@
       "source": "woa:E:\\!PROJECT_MIPAD7_WINARM\\WoA\\drivers\\uke-gpio\\uke_gpio.inf",
       "bytes": 1476,
       "sha256": "76139dfb8575044ece11874ec41542b4ea65a4d064c814e4a358cbf178d2c7e3"
+    },
+    {
+      "path": "drivers/uke-gpu/build.py",
+      "source": "contrib:uke-gpu",
+      "bytes": 7682,
+      "sha256": "c875053722e0981c694c8f51db162614a06ac979350febae96c19ad061d07c8d"
+    },
+    {
+      "path": "drivers/uke-gpu/README.md",
+      "source": "contrib:uke-gpu",
+      "bytes": 3920,
+      "sha256": "30278e0f2cbccdaab307baea13bc7207cf695e0b82cfe628fb6dcf4705b70c97"
+    },
+    {
+      "path": "drivers/uke-gpu/src/b9_5/b9_5_core.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 6911,
+      "sha256": "c3a6bd772437c3b1253feab98df888cd7c58211812d4e2434f407e3eead628c7"
+    },
+    {
+      "path": "drivers/uke-gpu/src/b9_5/b9_5_core.h",
+      "source": "contrib:uke-gpu",
+      "bytes": 3965,
+      "sha256": "d469ac90b3dc868767fef60d155daed07d7fbd40667a4bb7a950ddc904c90257"
+    },
+    {
+      "path": "drivers/uke-gpu/src/b9_5/test/test_b9_5_core.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 12256,
+      "sha256": "b346c44814f282bf0d7dd7aa1983c82571f03c4839b85a8600c784cfb45a2a83"
+    },
+    {
+      "path": "drivers/uke-gpu/src/context/test/build_tests.ps1",
+      "source": "contrib:uke-gpu",
+      "bytes": 2173,
+      "sha256": "2d276f20b4bddc7718d45f3994d258ea2a5cf09f67b7014f527e878684a6c939"
+    },
+    {
+      "path": "drivers/uke-gpu/src/context/test/test_context_parity.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 13745,
+      "sha256": "5c7c4e31caa99ce814f8d004a37d0f91481b2999c8d51ae6d57f8e2b7cbaafa2"
+    },
+    {
+      "path": "drivers/uke-gpu/src/context/uke_context_platform.h",
+      "source": "contrib:uke-gpu",
+      "bytes": 2385,
+      "sha256": "66d15e236153fed761eeeb27611342be1dc0fa38a91c5367527a5d27d0370edc"
+    },
+    {
+      "path": "drivers/uke-gpu/src/context/uke_gpu_context.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 7791,
+      "sha256": "53a79c085cca3a6ea692e97f67bb7b7f789cf99576d0af0912864e663576cc7f"
+    },
+    {
+      "path": "drivers/uke-gpu/src/context/uke_gpu_context.h",
+      "source": "contrib:uke-gpu",
+      "bytes": 3502,
+      "sha256": "643212d7abd33827cf15be1dadbabfd3bb60f3059bf705e39152bf19654510ac"
+    },
+    {
+      "path": "drivers/uke-gpu/src/hal_unified/test/build_tests.ps1",
+      "source": "contrib:uke-gpu",
+      "bytes": 3116,
+      "sha256": "0ec6fc6a19aefe588aef96e495bfd4fb5ea66572e66eb33e2a0ddfb2c66a7a92"
+    },
+    {
+      "path": "drivers/uke-gpu/src/hal_unified/test/test_gpu_memory_integration.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 12588,
+      "sha256": "cf56ba062a3fcfe841bf6f20ee405837681aa8ec91a18056eac1ad9671c118ba"
+    },
+    {
+      "path": "drivers/uke-gpu/src/hal_unified/test/test_release_transaction.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 14273,
+      "sha256": "fc9ce264fe5d62b6b20623841a6112afacc0216f45b3c4d6cfb332769ce21ee2"
+    },
+    {
+      "path": "drivers/uke-gpu/src/hal_unified/uke_gpu_memory.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 11061,
+      "sha256": "900f9e3cd0cfd2cce4d161762ac809b749285045a98615d5395147248fea9714"
+    },
+    {
+      "path": "drivers/uke-gpu/src/hal_unified/uke_gpu_memory.h",
+      "source": "contrib:uke-gpu",
+      "bytes": 3901,
+      "sha256": "49a6980939004cf3f93696efe4ed639e3ffc5d06bec46a24ebc4fe73deb6a46a"
+    },
+    {
+      "path": "drivers/uke-gpu/src/smmu/test/build_tests.ps1",
+      "source": "contrib:uke-gpu",
+      "bytes": 2839,
+      "sha256": "e3833dd2aa49fa535e087088c9c16cdc1b710bd3099246b10676d975362ea31a"
+    },
+    {
+      "path": "drivers/uke-gpu/src/smmu/test/test_smmu_hw_layout.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 2929,
+      "sha256": "6d358b9c4331a0d81a7ee051cef9bfd77a0914081535a3fef0d9b589ef0873ed"
+    },
+    {
+      "path": "drivers/uke-gpu/src/smmu/test/test_smmu_lifecycle.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 15051,
+      "sha256": "a381347c38f5be1722dab376990e55d6a9ef16bb7f6a60d7c21e6152a9d79927"
+    },
+    {
+      "path": "drivers/uke-gpu/src/smmu/test/test_smmu_pte.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 3253,
+      "sha256": "a0351b8f876b0891ef3e8226fa748902e5c2e4427b31e98db816b50804ff9976"
+    },
+    {
+      "path": "drivers/uke-gpu/src/smmu/uke_smmu.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 4000,
+      "sha256": "7bdede66a3ed44fc84fe6f3ec31e2fcd008c6dd0b4dbfa99cd123932612bf3de"
+    },
+    {
+      "path": "drivers/uke-gpu/src/smmu/uke_smmu.h",
+      "source": "contrib:uke-gpu",
+      "bytes": 4522,
+      "sha256": "07211f80834d69ac0545f242c0463e011da9f39d6e29cb4cc47acc29026f0cfc"
+    },
+    {
+      "path": "drivers/uke-gpu/src/smmu/uke_smmu_hw_backend.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 6136,
+      "sha256": "cf7b28f075b7b9d199b033acfe28d9a209645d46b069cd3dd579f5fd7d35ecb7"
+    },
+    {
+      "path": "drivers/uke-gpu/src/smmu/uke_smmu_hw_layout.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 1064,
+      "sha256": "22b06b94efde0e2f2fe7c12b67736380a5a370ad9675f9bac34b0170a06689fb"
+    },
+    {
+      "path": "drivers/uke-gpu/src/smmu/uke_smmu_hw_layout.h",
+      "source": "contrib:uke-gpu",
+      "bytes": 1216,
+      "sha256": "bcb6b1381c36d1225bbbd9f06b2cec87999367d5d07420a023ddbb60761c8acd"
+    },
+    {
+      "path": "drivers/uke-gpu/src/smmu/uke_smmu_internal.h",
+      "source": "contrib:uke-gpu",
+      "bytes": 627,
+      "sha256": "60b4a1cafbf52c708dc0c5ce72c0b3a5b49dcf0b72c99363b57d64cf8617fbee"
+    },
+    {
+      "path": "drivers/uke-gpu/src/smmu/uke_smmu_map.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 3293,
+      "sha256": "eaec992bffc0116c5fc483aa392771026b9a4f752bd3d2056db3aa2a218a21fa"
+    },
+    {
+      "path": "drivers/uke-gpu/src/smmu/uke_smmu_platform.h",
+      "source": "contrib:uke-gpu",
+      "bytes": 2879,
+      "sha256": "a65071fcb14e2e7787dadd08fe8de7c3cbba01ebfd39b535f145b89ced796f7f"
+    },
+    {
+      "path": "drivers/uke-gpu/src/smmu/uke_smmu_pte.h",
+      "source": "contrib:uke-gpu",
+      "bytes": 1286,
+      "sha256": "36b962460cdb2f4fa1466cc05eb12d16198508517c05206a5db1e6523aa715e0"
+    },
+    {
+      "path": "drivers/uke-gpu/src/smmu/uke_smmu_tlb.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 2626,
+      "sha256": "d184261a1938313bc0ca9268998cd34c847423239279773265b99a826da0913a"
+    },
+    {
+      "path": "drivers/uke-gpu/src/smmu/uke_smmu_unmap.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 5298,
+      "sha256": "8d1a80f69d06ef4312033153a4a8e2eae7cffb169bb77a4f592ca8779e8825cf"
+    },
+    {
+      "path": "drivers/uke-gpu/src/va/test/build_tests.ps1",
+      "source": "contrib:uke-gpu",
+      "bytes": 2380,
+      "sha256": "8de401e10e0c12ae1330df2c3921ba876261669425feec738cc2da15489912ac"
+    },
+    {
+      "path": "drivers/uke-gpu/src/va/test/test_uke_va.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 11897,
+      "sha256": "592c90c507a442a1a739e48648e051716c4ab21191b1ce11857122a8862aa4a5"
+    },
+    {
+      "path": "drivers/uke-gpu/src/va/uke_va.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 16819,
+      "sha256": "e66977ecdf85bb0e3645072a460d4c497c4032ef9ea9061c5400a47adc2f2142"
+    },
+    {
+      "path": "drivers/uke-gpu/src/va/uke_va.h",
+      "source": "contrib:uke-gpu",
+      "bytes": 5916,
+      "sha256": "7bbaa1316da88ef534e950ee23bdc078ed0326740665d60f62896d92718228b0"
+    },
+    {
+      "path": "drivers/uke-gpu/src/va/uke_va_platform.h",
+      "source": "contrib:uke-gpu",
+      "bytes": 3246,
+      "sha256": "0da3addf032ccf32658997d1b6fc34331c895a593fd2894199417f34d580370d"
+    },
+    {
+      "path": "drivers/uke-gpu/src/va/uke_va_smmu_backend.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 2259,
+      "sha256": "c030c6950607ae105aed9a3ddb67d891d89325feadac24891c739f654acda7ad"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/alloc/test/build_tests.ps1",
+      "source": "contrib:uke-gpu",
+      "bytes": 1959,
+      "sha256": "9b483d1e2e85c8c1d4bddbfbb0d64688adcdf7bc56a95af6eefcb80b85ae20a7"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/alloc/test/test_alloc_core.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 16943,
+      "sha256": "024c16a5d245f2275ce4670fb4660e395789fa6242a497fae9508512af3cd35c"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/alloc/uke_alloc_core.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 12686,
+      "sha256": "d068e1588e371cc95b70b03e62d10861479ccc9d14ee792136f184c26a4ac46e"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/alloc/uke_alloc_core.h",
+      "source": "contrib:uke-gpu",
+      "bytes": 4324,
+      "sha256": "d00568d53e3ab3151f33c2e1ef506d0442bd81229268514f9e99a2c8e1ab338a"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/alloc/uke_alloc_platform.h",
+      "source": "contrib:uke-gpu",
+      "bytes": 2384,
+      "sha256": "55898da454aa6f9e642974b2f1f52c714e77e2a004f6a3c5341abef95f80a2ab"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/fault/test/build_tests.ps1",
+      "source": "contrib:uke-gpu",
+      "bytes": 1928,
+      "sha256": "d3610b242871a946dc265f9254077afce8c9b7fd1f97a510da9ce881787c91b8"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/fault/test/test_fault_core.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 12192,
+      "sha256": "50fef56c21e29ad31e647eab5ef5ea8e98aec766b132236843eb8fc8c828329a"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/fault/uke_fault_core.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 8175,
+      "sha256": "c21f8a3c60a55a27e61eecf9decb03ac8a739d8f00afa827267f56c614a13c85"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/fault/uke_fault_core.h",
+      "source": "contrib:uke-gpu",
+      "bytes": 3782,
+      "sha256": "8b041bf9e4735e0f06656afd61fb17011b22c641321f68bada6b93fb622b8e38"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/fault/uke_fault_platform.h",
+      "source": "contrib:uke-gpu",
+      "bytes": 1964,
+      "sha256": "de90d09f6f2e0de5721eadb4e05bb0525d68d4ea8a225d31a7c9ce9ec953b459"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/integration/test/build_tests.ps1",
+      "source": "contrib:uke-gpu",
+      "bytes": 2257,
+      "sha256": "99bf9c86cb464fa42f84fc9a357cc0251f005e1fe476f878fd88a0da77739153"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/integration/test/test_wddm_integration.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 17715,
+      "sha256": "40e850e2fc65495a7c942f7f0862aa8e64e3b821344525d2c5c8303eae243e0a"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/sched/test/build_tests.ps1",
+      "source": "contrib:uke-gpu",
+      "bytes": 2004,
+      "sha256": "bf98cc120c2d522c468e9d871f4f596c9178134ff5d8bbebd8015b3a037323a3"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/sched/test/test_sched_core.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 17897,
+      "sha256": "cb5832f25752f7200844cf35172ef59ad8e5b1b8d0dc44b3466a9844e6c5b240"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/sched/uke_fence_core.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 6496,
+      "sha256": "857fca1eb4eb370845d46c7aca6441cda647da62b6fb81e68050fe17d42ee012"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/sched/uke_fence_core.h",
+      "source": "contrib:uke-gpu",
+      "bytes": 2184,
+      "sha256": "6c82c69afc63c4c47d06141164370fcfc014441491b57aed00c90962830d3ff8"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/sched/uke_sched_platform.h",
+      "source": "contrib:uke-gpu",
+      "bytes": 2151,
+      "sha256": "8cfcd42aa5980be9f94d93a6c48cdd5486fa50c159c5afb96d6aa4ff3a44afe3"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/sched/uke_submit_core.c",
+      "source": "contrib:uke-gpu",
+      "bytes": 8052,
+      "sha256": "0597ee0510a55e0fcddbb63afd69174b6b3e8db18dd18bbfa3ce2117a2a14c09"
+    },
+    {
+      "path": "drivers/uke-gpu/src/wddm/sched/uke_submit_core.h",
+      "source": "contrib:uke-gpu",
+      "bytes": 2926,
+      "sha256": "852976efd037ff474f3773de3d50cbda7d68552b7e6b5858f111a3e6f897ce5e"
     },
     {
       "path": "drivers/uke-hall/build.py",
@@ -1519,14 +1849,14 @@
     {
       "path": "README.md",
       "source": "scaffold:README.md",
-      "bytes": 12502,
-      "sha256": "6bbb96a4a5f3d2a64cfc09deb04434201d3bebcdbb384213ce7617a3e2e5540f"
+      "bytes": 12949,
+      "sha256": "77aad85a8dfe0508c8cd8c70424c3008b25e923f1908712aab12cc02b665b005"
     },
     {
       "path": "README.zh-CN.md",
       "source": "scaffold:README.zh-CN.md",
-      "bytes": 12424,
-      "sha256": "db0425e42ab2cb9e802b5330e75ba5b934d50890f5460a08370e1e1976912e6c"
+      "bytes": 12882,
+      "sha256": "9dbfd08e97ed560737a0b9956fff1d01e7d16ada3efa561b4cbe084d35debf21"
     },
     {
       "path": "SECURITY.md",
@@ -1555,8 +1885,8 @@
     {
       "path": "tools/apply_license.py",
       "source": "scaffold:tools/apply_license.py",
-      "bytes": 4084,
-      "sha256": "7e809a2e1fddadb5c9f1198b024c5437bb66b2e7f77833b690f595c439e361c2"
+      "bytes": 4197,
+      "sha256": "4d6388aa5a19f812960293aa2ce0ad5c3b0d973b750e85133cea5643d4f1abbc"
     },
     {
       "path": "tools/codeql_build.py",
@@ -1567,8 +1897,8 @@
     {
       "path": "tools/manifest/drivers.json",
       "source": "scaffold:tools/manifest/drivers.json",
-      "bytes": 20979,
-      "sha256": "8c5d3ac29549435770a8c52de4d37c68c87f79e4417b37ccf75442368598d8d8"
+      "bytes": 21672,
+      "sha256": "eaf2c8e9e745997a6204a9b79b713cf1d40938e81e24d62b47dfdd9bac99ecbc"
     },
     {
       "path": "tools/manifest/references.json",
@@ -1585,8 +1915,8 @@
     {
       "path": "tools/verify_repo.py",
       "source": "scaffold:tools/verify_repo.py",
-      "bytes": 7681,
-      "sha256": "ff8be05b96b23ff9805ae3f62aa15eab63b89650e3f495c128f35ccdb7412d7b"
+      "bytes": 7848,
+      "sha256": "7806947ac745007b0b1d6f7942f8c59f9791c50a4596c3d10673c35b7dbc6ff1"
     }
   ]
 }

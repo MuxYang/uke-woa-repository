@@ -493,6 +493,25 @@
       ]
     },
     {
+      "name": "uke-gpu",
+      "source": "uke-gpu",
+      "dest": "drivers/uke-gpu",
+      "license": "MIT",
+      "status": "RESEARCHING",
+      "role": "Adreno 732 WDDM GPU core (device-independent modules)",
+      "devices": [],
+      "verified": "UKE_GPU_HOST_TEST=PASS (12 host test binaries, /W4 /WX /std:c11; 484 host assertions). No physical GPU validation claim.",
+      "limits": "RESEARCHING/OFFLINE only: device-independent core modules; no ARM64 kernel link, no firmware, no display path. Full WDDM miniport and cold-boot bring-up stay in the research tree until hardware-validated.",
+      "summary": "Adreno 732 (SM7675) WDDM GPU driver core: SMMU, GPU VA, context, memory, WDDM alloc/fault/sched.",
+      "summary_zh": "Adreno 732（SM7675）WDDM GPU 驱动核心：SMMU、GPU 虚拟地址、上下文、内存、WDDM 分配/故障/调度。",
+      "include": [
+        "src",
+        "tests",
+        "build.py",
+        "README.md"
+      ]
+    },
+    {
       "name": "uke-touch-thp",
       "source": "uke-touch-thp",
       "dest": "gpl/uke-touch-thp",
@@ -522,12 +541,6 @@
       "status": "FAILED_POST_START",
       "reason": "KMDOD install failed with Problem 43; based on the Microsoft MS-PL KMDOD sample. Excluded from the first release; if published later, use a separate MS-PL directory and keep its notice.",
       "license": "MS-PL (base) + project code"
-    },
-    {
-      "name": "uke-gpu",
-      "status": "RESEARCHING",
-      "reason": "Active GPU bring-up with large offline research and Mesa reference material. Not hardware-validated. Excluded from the release.",
-      "license": "Project code; Mesa references are MIT (file-level audit)"
     }
   ]
 }

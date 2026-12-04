@@ -22,7 +22,7 @@ Xiaomi Pad 7（`uke`，Qualcomm SM7675，Adreno 732）的 Windows on ARM 驱动�
 
 | 路径 | 内容 |
 |---|---|
-| `drivers/` | 23 个 MIT 驱动 |
+| `drivers/` | 24 个 MIT 驱动 |
 | `gpl/uke-touch-thp/` | GPL-3.0-or-later 离线 THP 解码组件 |
 | `docs/` | 架构、驱动状态、构建、安全、参考、固件 |
 | `tools/` | `sync_from_woa.py`、`verify_repo.py`、`apply_license.py` |
@@ -55,10 +55,11 @@ Xiaomi Pad 7（`uke`，Qualcomm SM7675，Adreno 732）的 Windows on ARM 驱动�
 | `uke-adsp` | PARTIAL | ADSP PIL/GLINK/GPR/QRTR 核心子系统驱动。 |
 | `uke-pen` | ACCEPTED | 集成手写笔 HID 驱动，融合 Novatek 触控面板手笔帧与 BLE 压感上报。 |
 | `uke-camera` | PARTIAL | SM7675 双摄 KMDF 驱动，支持后摄 OV13B10 与前摄 OV08D10 原生上电读 ID 及后摄 Stage 1 MIPI CSI-2 RAW10 实机抓帧。 |
+| `uke-gpu` | RESEARCHING | Adreno 732 WDDM GPU 核心（SMMU、VA、上下文、内存、分配/故障/调度）；离线已验证，不做真机 GPU 验证声明。 |
 | `uke-touch-thp` | OFFLINE | 离线 Novatek THP 帧解码组件（5432 字节帧、60x40 矩阵、几何校验、触点跟踪）。 |
 
 
-`ACCEPTED`：已有真机基线验证；`PARTIAL`：部分路径已验证；`DEPLOYED`：已在真机绑定，尚无专项验收矩阵；`OFFLINE`：仅主机/离线验证。详见 `docs/driver-status.md`。
+`ACCEPTED`：已有真机基线验证；`PARTIAL`：部分路径已验证；`DEPLOYED`：已在真机绑定，尚无专项验收矩阵；`OFFLINE`：仅主机/离线验证；`RESEARCHING`：已发布与设备无关的核心模块，待真机验证。详见 `docs/driver-status.md`。
 
 ## 构建
 

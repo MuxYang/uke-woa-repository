@@ -3,7 +3,8 @@
 # Driver status
 
 Status values: `ACCEPTED` (hardware-verified baseline), `PARTIAL` (some paths verified, some open),
-`DEPLOYED` (bound on device, no dedicated acceptance matrix), `OFFLINE` (host/offline only).
+`DEPLOYED` (bound on device, no dedicated acceptance matrix), `OFFLINE` (host/offline only),
+`RESEARCHING` (device-independent core published; hardware validation pending).
 
 ## Published drivers - MIT
 
@@ -33,6 +34,7 @@ Status values: `ACCEPTED` (hardware-verified baseline), `PARTIAL` (some paths ve
 | `uke-pen` | ACCEPTED | Integrated stylus digitizer (panel hand + BLE pressure) | `ACPI\UKEP0001` | Host tests pass (335+114 assertions + bridge 60 assertions); PnP status 0 (1.0.0.7); ~310 Hz high-resolution polling, sub-channel slope interpolation, real BLE pressure, hover/tip transitions, and hardened UkePenBridge verified on device. |
 | `uke-camera` | PARTIAL | Dual camera control plane & Stage 1 MIPI CSI-2 RAW10 capture (Rear OV13B10 + Front OV08D10) | `ACPI\UKEC0001` | Host tests pass (448 assertions); PnP status 0 (1.0.0.12); native Windows bring-up and chip-ID reads verified for Rear OV13B10 (0x560D42) and Front OV08D10 (0x560847), plus live Rear OV13B10 Stage 1 MIPI CSI-2 4-lane D-PHY RAW10 DMA capture (2104x1184, CSIPHY1 -> CSID-Lite0 -> IFE-Lite0 Bus-WR WM0 -> CAMNOC CPAS Q-Channel -> apps_smmu, crc_err=0, stats_ecc=0, color-bar and real-scene frames) with consecutive capture/read-ID stability. Front OV08D10 streaming and AVStream camera interface remain open. |
 
+| `uke-gpu` | RESEARCHING | Adreno 732 WDDM GPU core (device-independent modules) | none (no device node published) | `UKE_GPU_HOST_TEST=PASS` (12 binaries, /W4 /WX /std:c11; 484 assertions). No physical GPU validation claim. |
 ## GPL component
 
 | Component | License | Status | Role | Verified |
@@ -44,4 +46,3 @@ Status values: `ACCEPTED` (hardware-verified baseline), `PARTIAL` (some paths ve
 | Driver | Status | Reason |
 |---|---|---|
 | `uke-display` | FAILED_POST_START | KMDOD install failed with Problem 43; based on the Microsoft MS-PL KMDOD sample. Excluded from the first release; if published later, use a separate MS-PL directory and keep its notice. |
-| `uke-gpu` | RESEARCHING | Active GPU bring-up with large offline research and Mesa reference material. Not hardware-validated. Excluded from the release. |

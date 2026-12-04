@@ -3,7 +3,7 @@
 
 Run only after verify_repo.py and the representative driver builds pass.
 - Writes root LICENSE from LICENSES/MIT.txt.
-- Adds SPDX MIT headers to the 21 MIT drivers.
+- Adds SPDX MIT headers to the 24 MIT drivers.
 - Adds SPDX GPL-3.0-or-later headers to the local GPL wrapper files.
 - Never changes third-party vendor files or patch contents.
 """
