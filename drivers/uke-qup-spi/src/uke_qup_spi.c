@@ -104,7 +104,7 @@ static VOID UkeSpiFlushStepFile(_In_ PCSTR StepTag)
         return;
     }
 
-    while (StepTag[tagLen] != '\0' && tagLen < 120U) {
+    while (tagLen < 120U && StepTag[tagLen] != '\0') {
         tagLen++;
     }
     if ((g_UkeSpiPrepLogLen + (ULONG)tagLen + 2U) <= UKE_SPI_PREP_LOG_CAP) {
@@ -168,7 +168,7 @@ static VOID UkeSpiFlushHex5(
     vals[2] = V2;
     vals[3] = V3;
     vals[4] = V4;
-    while (Tag[pos] != '\0' && pos < 32U) {
+    while (pos < 32U && Tag[pos] != '\0') {
         line[pos] = Tag[pos];
         pos++;
     }

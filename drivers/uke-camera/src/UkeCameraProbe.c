@@ -82,10 +82,12 @@ static int DoCaptureRaw(ULONG flags, ULONG settleCnt, ULONG timeoutMs, const cha
     fflush(stdout);
 
     if (outPath && hdr->FrameBytes > 0U && ret >= sizeof(UKE_CAM_CAPTURE_HDR) + hdr->FrameBytes) {
-        FILE *fp = fopen(outPath, "wb");
-        if (fp) {
-            fwrite(buf + sizeof(UKE_CAM_CAPTURE_HDR), 1, hdr->FrameBytes, fp);
-            fclose(fp);
+        HANDLE hf = CreateFileA(outPath, GENERIC_WRITE, FILE_SHARE_READ, NULL,
+                                CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        if (hf != INVALID_HANDLE_VALUE) {
+            DWORD bw = 0;
+            (void)WriteFile(hf, buf + sizeof(UKE_CAM_CAPTURE_HDR), hdr->FrameBytes, &bw, NULL);
+            CloseHandle(hf);
         }
     }
     VirtualFree(buf, 0, MEM_RELEASE);

@@ -177,8 +177,12 @@ static VOID FlushTelemetry(_In_ PUKE_DEV_CTX Dev)
         WriteRegDword(L"LastRearLux_mLux", (DWORD)(INT32)(s->LastVals[0] * 1000.0f));
     }
     {
-        HANDLE h = CreateFileW(L"C:\\Windows\\Temp\\uke_sensors_status.txt", GENERIC_WRITE,
-                               FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+        HANDLE h;
+        (void)CreateDirectoryW(L"C:\\ProgramData\\UKE", NULL);
+        (void)CreateDirectoryW(L"C:\\ProgramData\\UKE\\uke_sensors", NULL);
+        h = CreateFileW(L"C:\\ProgramData\\UKE\\uke_sensors\\status.txt", GENERIC_WRITE,
+                        FILE_SHARE_READ, NULL, CREATE_ALWAYS,
+                        FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
         if (h != INVALID_HANDLE_VALUE) {
             char buf[768];
             DWORD bw = 0;
@@ -1182,8 +1186,11 @@ static void FrpcLogCall(void *UserCtx, const char *Tag, const char *Path, uint32
     DWORD bw = 0;
     UNREFERENCED_PARAMETER(UserCtx);
 
-    h = CreateFileW(L"C:\\Windows\\Temp\\uke_sensors_fastrpc.log", FILE_APPEND_DATA,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    (void)CreateDirectoryW(L"C:\\ProgramData\\UKE", NULL);
+    (void)CreateDirectoryW(L"C:\\ProgramData\\UKE\\uke_sensors", NULL);
+    h = CreateFileW(L"C:\\ProgramData\\UKE\\uke_sensors\\fastrpc.log", FILE_APPEND_DATA,
+                    FILE_SHARE_READ, NULL, OPEN_ALWAYS,
+                    FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     if (h == INVALID_HANDLE_VALUE) return;
     n = _snprintf_s(line, sizeof(line), _TRUNCATE, "%s %s code=%u\r\n", Tag, Path, Code);
     if (n > 0) {

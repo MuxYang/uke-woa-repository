@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-04T11:37:29",
+  "generated_at": "2026-12-04T11:48:46",
   "woa_root": "E:\\!PROJECT_MIPAD7_WINARM\\WoA",
   "repo_root": "E:\\!PROJECT_MIPAD7_WINARM\\opensource\\uke-woa-repository",
   "file_count": 319,
@@ -415,8 +415,8 @@
     {
       "path": "drivers/uke-camera/src/UkeCameraProbe.c",
       "source": "woa:E:\\!PROJECT_MIPAD7_WINARM\\WoA\\drivers\\uke-camera\\src\\UkeCameraProbe.c",
-      "bytes": 11486,
-      "sha256": "e3acc61be888421dbc96f9543ce81ac8f547d0d587b2fd5856630a046ef2c814"
+      "bytes": 11673,
+      "sha256": "5a0da99f3d998b1ff2848bc1ca140dc2de3d12b6a044bafbb420a05e150ed6e8"
     },
     {
       "path": "drivers/uke-camera/tests/uke_camera_host_test.c",
@@ -1124,7 +1124,7 @@
       "path": "drivers/uke-qup-spi/src/uke_qup_spi.c",
       "source": "woa:E:\\!PROJECT_MIPAD7_WINARM\\WoA\\drivers\\uke-qup-spi\\src\\uke_qup_spi.c",
       "bytes": 132417,
-      "sha256": "0a89727b81f857212160e8c6af21e73fc8f2c09ac145a9791a72796f8f56526a"
+      "sha256": "e48690f91aa524cbfed2942c80555beae85c8de811f37559ac8bcae081723209"
     },
     {
       "path": "drivers/uke-qup-spi/src/uke_qup_spi_hw.c",
@@ -1219,8 +1219,8 @@
     {
       "path": "drivers/uke-sensors/src/uke_sensors.c",
       "source": "woa:E:\\!PROJECT_MIPAD7_WINARM\\WoA\\drivers\\uke-sensors\\src\\uke_sensors.c",
-      "bytes": 72800,
-      "sha256": "7d37c093b3229f590082d31fa696fdee93ec927a92cc68c63731a8e6b0581bd6"
+      "bytes": 73150,
+      "sha256": "9c61647e93c4382f8a09eff54b3ca45d0d10d6cbad4a3702b122261079e2dd94"
     },
     {
       "path": "drivers/uke-sensors/src/uke_ssc_proto.c",
@@ -1381,8 +1381,8 @@
     {
       "path": "drivers/uke-touch-hid/src/uke_touch_proto.c",
       "source": "woa:E:\\!PROJECT_MIPAD7_WINARM\\WoA\\drivers\\uke-touch-hid\\src\\uke_touch_proto.c",
-      "bytes": 50775,
-      "sha256": "02e3f9f316ce910145c7f1c14555a8c2f7aff013c628704883a0f1b38f4019e1"
+      "bytes": 50823,
+      "sha256": "4c4920ab42a15bbcf57cb2b61a584c095a59769dda7bf14884aa004c00975326"
     },
     {
       "path": "drivers/uke-touch-hid/src/uke_touch_proto.h",
@@ -1658,7 +1658,7 @@
       "path": "drivers/uke-wpss/src/uke_wpss_qmi.c",
       "source": "woa:E:\\!PROJECT_MIPAD7_WINARM\\WoA\\drivers\\uke-wpss\\src\\uke_wpss_qmi.c",
       "bytes": 84279,
-      "sha256": "ce704d10c609dd7956d13b4be9be8ccafe3dcc1dc00aa2f78eed91a6b879f033"
+      "sha256": "3b134ed30ee5846770502e8518dfa4c5da4aa40ff2e1425c7d275c9726e5a878"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_qmi.h",
@@ -1867,8 +1867,8 @@
     {
       "path": "sonar-project.properties",
       "source": "scaffold:sonar-project.properties",
-      "bytes": 389,
-      "sha256": "50c7646770d112d95dda7f49022a8c97d41b9224a1280db658b64122cce4c864"
+      "bytes": 799,
+      "sha256": "718edb990434c6d16cfe58c0dca7dc5085d5825b45a5073a8e0447536b58d0e6"
     },
     {
       "path": "THIRD_PARTY_NOTICES.md",

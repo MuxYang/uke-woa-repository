@@ -1634,7 +1634,7 @@ void UkeQmiGetDefaultWlanCfgQca6750(UKE_QMI_WLAN_CFG_PARAMS *outCfg)
         return;
     }
     UkeQmiZeroMem(outCfg, (UINT32)sizeof(*outCfg));
-    for (i = 0U; kHostVer[i] != '\0' && i < 16U; ++i) {
+    for (i = 0U; i < 16U && kHostVer[i] != '\0'; ++i) {
         outCfg->HostVersion[i] = kHostVer[i];
     }
 
