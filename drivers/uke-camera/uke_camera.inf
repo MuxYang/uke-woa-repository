@@ -1,15 +1,16 @@
 ; SPDX-License-Identifier: MIT
 ;
 ; uke_camera.inf
-; UKE camera control-plane driver for Xiaomi Pad 7 (uke) — v1.0.0.5 (Rear OV13B10 + Front OV08D10).
+; UKE Dual-Camera AVStream (ks.sys) Driver for Xiaomi Pad 7 (SM7675 / uke) — v2.0.0.1
+; Exposes Rear OV13B10 (1024x576 NV12) and Front OV08D10 (1600x1200 NV12) on ACPI\UKEC0001.
 ;
 
 [Version]
 Signature   = "$WINDOWS NT$"
-Class       = Media
-ClassGuid   = {4d36e96c-e325-11ce-bfc1-08002be10318}
+Class       = Camera
+ClassGuid   = {ca3e7ab9-b4c3-4ae6-8251-579ef933890f}
 Provider    = %ProviderName%
-DriverVer   = 12/04/2026,1.0.0.12
+DriverVer   = 12/04/2026,2.0.0.4
 CatalogFile = uke_camera.cat
 PnpLockdown = 1
 
@@ -29,34 +30,53 @@ ExcludeFromSelect = *
 %ManufacturerName% = UkeCamModels,NTarm64.10.0...16299
 
 [UkeCamModels.NTarm64.10.0...16299]
-%UkeCamRear.DeviceDesc%  = UkeCamRear_Inst,  ACPI\UKEC0001
-%UkeCamFront.DeviceDesc% = UkeCamFront_Inst, ACPI\UKEC0002
+%UkeCam.DeviceDesc% = UkeCam_Inst, ACPI\UKEC0001
 
-[UkeCamRear_Inst.NT]
-CopyFiles = UkeCam_CopyFiles
-
-[UkeCamFront_Inst.NT]
+[UkeCam_Inst.NT]
+Include   = ks.inf, kscaptur.inf
+Needs     = KS.Registration, KSCAPTUR.Registration.NT
 CopyFiles = UkeCam_CopyFiles
 
 [UkeCam_CopyFiles]
 uke_camera.sys,,,0x00000100
 
-[UkeCamRear_Inst.NT.HW]
-AddReg = UkeCamRear_HW_AddReg
+[UkeCam_Inst.NT.Interfaces]
+AddInterface = %KSCATEGORY_CAPTURE%,      %UKE_CAM_REAR_REF%,  UkeCamRear.Interface
+AddInterface = %KSCATEGORY_VIDEO%,        %UKE_CAM_REAR_REF%,  UkeCamRear.Interface
+AddInterface = %KSCATEGORY_VIDEO_CAMERA%, %UKE_CAM_REAR_REF%,  UkeCamRear.Interface
+AddInterface = %KSCATEGORY_CAPTURE%,      %UKE_CAM_FRONT_REF%, UkeCamFront.Interface
+AddInterface = %KSCATEGORY_VIDEO%,        %UKE_CAM_FRONT_REF%, UkeCamFront.Interface
+AddInterface = %KSCATEGORY_VIDEO_CAMERA%, %UKE_CAM_FRONT_REF%, UkeCamFront.Interface
 
-[UkeCamFront_Inst.NT.HW]
-AddReg = UkeCamFront_HW_AddReg
+[UkeCamRear.Interface]
+AddReg      = UkeCamRear.Interface.AddReg
+AddProperty = UkeCamRear.Interface.AddProp
 
-[UkeCamRear_HW_AddReg]
-HKR,,"CameraFront",0x00010001,0
+[UkeCamRear.Interface.AddReg]
+HKR,,CLSID,,%ProxyVCap.CLSID%
+HKR,,FriendlyName,,%UkeCamRear.FriendlyName%
+HKR,,RTCFlags,0x00010001,0x00000010
+HKR,,EnableDshowRedirection,0x00010001,1
 
-[UkeCamFront_HW_AddReg]
-HKR,,"CameraFront",0x00010001,1
+[UkeCamRear.Interface.AddProp]
+; DEVPKEY_Device_PhysicalDeviceLocation: ACPI _PLD Rev=2, IgnoreColor=1, Visible=1, Panel=Back(5)
+{540B947E-8B40-45BC-A8A2-6A0B894CBDA2},9,0x00001003,0,82,00,00,00,00,00,00,00,29,00,00,00,00,00,00,00
 
-[UkeCamRear_Inst.NT.Services]
-AddService = uke_camera, 0x00000002, UkeCam_Service_Inst
+[UkeCamFront.Interface]
+AddReg      = UkeCamFront.Interface.AddReg
+AddProperty = UkeCamFront.Interface.AddProp
 
-[UkeCamFront_Inst.NT.Services]
+[UkeCamFront.Interface.AddReg]
+HKR,,CLSID,,%ProxyVCap.CLSID%
+HKR,,FriendlyName,,%UkeCamFront.FriendlyName%
+HKR,,RTCFlags,0x00010001,0x00000010
+HKR,,EnableDshowRedirection,0x00010001,1
+
+[UkeCamFront.Interface.AddProp]
+; DEVPKEY_Device_PhysicalDeviceLocation: ACPI _PLD Rev=2, IgnoreColor=1, Visible=1, Panel=Front(4)
+{540B947E-8B40-45BC-A8A2-6A0B894CBDA2},9,0x00001003,0,82,00,00,00,00,00,00,00,21,00,00,00,00,00,00,00
+
+[UkeCam_Inst.NT.Services]
 AddService = uke_camera, 0x00000002, UkeCam_Service_Inst
 
 [UkeCam_Service_Inst]
@@ -66,19 +86,17 @@ StartType      = 3 ; SERVICE_DEMAND_START
 ErrorControl   = 1 ; SERVICE_ERROR_NORMAL
 ServiceBinary  = %13%\uke_camera.sys
 
-[UkeCamRear_Inst.NT.Wdf]
-KmdfService = uke_camera, UkeCam_WdfSect
-
-[UkeCamFront_Inst.NT.Wdf]
-KmdfService = uke_camera, UkeCam_WdfSect
-
-[UkeCam_WdfSect]
-KmdfLibraryVersion = 1.33
-
 [Strings]
-ProviderName          = "UKE WoA Project"
-ManufacturerName      = "Xiaomi-UKE Community"
-DiskName              = "UKE Camera Control Driver Disk"
-UkeCamRear.DeviceDesc = "UKE Camera Rear OV13B10 Control Plane"
-UkeCamFront.DeviceDesc= "UKE Camera Front OV08D10 Control Plane"
-UkeCam.ServiceDesc    = "UKE Camera Control Driver"
+ProviderName             = "UKE WoA Project"
+ManufacturerName         = "Xiaomi-UKE Community"
+DiskName                 = "UKE Dual Camera Driver Disk"
+UkeCam.DeviceDesc        = "Xiaomi Pad 7 Dual Camera Subsystem (OV13B10 + OV08D10)"
+UkeCam.ServiceDesc       = "UKE Dual Camera AVStream Driver"
+UkeCamRear.FriendlyName  = "Xiaomi Pad 7 Rear Camera (OV13B10)"
+UkeCamFront.FriendlyName = "Xiaomi Pad 7 Front Camera (OV08D10)"
+ProxyVCap.CLSID          = "{17CCA71B-ECD7-11D0-B908-00A0C9223196}"
+KSCATEGORY_CAPTURE       = "{65E8773D-8F56-11D0-A3B9-00A0C9223196}"
+KSCATEGORY_VIDEO         = "{6994AD05-93EF-11D0-A3CC-00A0C9223196}"
+KSCATEGORY_VIDEO_CAMERA  = "{E5323777-F976-4F5B-9B55-B94699C46E44}"
+UKE_CAM_REAR_REF         = "{A1F2B3C4-5D6E-4789-9A0B-1C2D3E4F5A01}"
+UKE_CAM_FRONT_REF        = "{A1F2B3C4-5D6E-4789-9A0B-1C2D3E4F5A02}"

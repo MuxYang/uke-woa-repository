@@ -19,7 +19,9 @@ static int DoCaptureRaw(ULONG flags, ULONG settleCnt, ULONG timeoutMs, const cha
 {
     HANDLE h;
     UKE_CAM_CAPTURE_REQ req;
-    DWORD bufSize = (DWORD)(sizeof(UKE_CAM_CAPTURE_HDR) + (outPath ? UKE_CAM_MODE2_FRAME_BYTES : 0U));
+    ULONG expectedFrameBytes = ((flags & UKE_CAM_CAP_FLAG_FRONT) != 0U)
+                               ? UKE_CAM_FRONT_FRAME_BYTES : UKE_CAM_MODE2_FRAME_BYTES;
+    DWORD bufSize = (DWORD)(sizeof(UKE_CAM_CAPTURE_HDR) + (outPath ? expectedFrameBytes : 0U));
     BYTE *buf;
     DWORD ret = 0;
     BOOL ok;
@@ -256,6 +258,9 @@ int main(int argc, char **argv)
         }
     }
     if (capture) {
+        if (front) {
+            capFlags |= UKE_CAM_CAP_FLAG_FRONT;
+        }
         return DoCaptureRaw(capFlags, settleCnt, timeoutMs, outPath);
     }
     if (!rear && !front) {

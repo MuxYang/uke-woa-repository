@@ -54,7 +54,7 @@ Windows on ARM drivers for the Xiaomi Pad 7 (`uke`, Qualcomm SM7675, Adreno 732)
 | `uke-audio` | ACCEPTED | AudioReach playback/capture driver with four FS19xx amplifiers and WCD939x codec configuration. |
 | `uke-adsp` | PARTIAL | ADSP PIL/GLINK/GPR/QRTR core subsystem driver. |
 | `uke-pen` | ACCEPTED | Integrated stylus HID driver combining Novatek panel hand frames and BLE pressure via UkePenBridge. |
-| `uke-camera` | PARTIAL | SM7675 dual-camera KMDF driver with native bring-up and Stage 1 Rear OV13B10 MIPI CSI-2 RAW10 capture. |
+| `uke-camera` | ACCEPTED | SM7675 dual-camera pure-kernel AVStream (ks.sys) driver exposing native Windows Camera interfaces for Rear OV13B10 and Front OV08D10. |
 | `uke-gpu` | RESEARCHING | Adreno 732 WDDM GPU core (SMMU, VA, context, memory, alloc/fault/sched); offline verified, no physical GPU validation claim. |
 | `uke-touch-thp` | OFFLINE | Offline decoder for the 5432-byte Novatek THP frame format (60x40 matrix, geometry check, contact tracking). |
 

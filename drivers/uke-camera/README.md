@@ -1,17 +1,17 @@
 # uke-camera
 
-**Status:** `PARTIAL`  
+**Status:** `ACCEPTED`  
 **License:** MIT  
-**Role:** Dual camera control plane & Stage 1 MIPI CSI-2 RAW10 capture (Rear OV13B10 + Front OV08D10)  
+**Role:** Dual camera AVStream (ks.sys) driver (Rear OV13B10 + Front OV08D10)  
 **Device IDs:** `ACPI\UKEC0001`
 
 ## Verification
 
-Host tests pass (448 assertions); PnP status 0 (1.0.0.12); native Windows bring-up and chip-ID reads verified for Rear OV13B10 (0x560D42) and Front OV08D10 (0x560847), plus live Rear OV13B10 Stage 1 MIPI CSI-2 4-lane D-PHY RAW10 DMA capture (2104x1184, CSIPHY1 -> CSID-Lite0 -> IFE-Lite0 Bus-WR WM0 -> CAMNOC CPAS Q-Channel -> apps_smmu, crc_err=0, stats_ecc=0, color-bar and real-scene frames) with consecutive capture/read-ID stability. Front OV08D10 streaming and AVStream camera interface remain open.
+Host tests pass (1,505 assertions including pure-C RAW10->NV12 ISP and AE/AWB); PnP Class=Camera status 0 (2.0.0.4); live Windows 11 FrameServer / Media Foundation streaming verified at 29.93 fps for both Rear OV13B10 (1024x576 NV12, 297 ms startup) and Front OV08D10 (1600x1200 NV12, 328 ms startup) with seamless Rear/Front switching and zero timeouts.
 
 ## Limits
 
-KMDF control-plane + Stage 1 single-frame RAW10 capture IOCTL driver (GUID_DEVINTERFACE_UKE_CAMERA); does not yet expose AVStream KSCATEGORY_VIDEO_CAMERA for the Windows Camera app.
+Single ACPI\UKEC0001 PDO exposes dual Rear + Front AVStream filter factories serialized by a shared hardware event lock (one sensor streams at a time). Fixed preview resolutions (Rear 1024x576 NV12, Front 1600x1200 NV12) via pure-integer software ISP; hardware VFE/IFE ISP and autofocus VCM are not yet enabled.
 
 ## Build
 
@@ -28,8 +28,8 @@ Outputs: `out/x64` (host tests), `out/arm64` (driver), `out/pkg` (INF/CAT).
 
 ## Scope
 
-SM7675 dual-camera KMDF driver with native bring-up and Stage 1 Rear OV13B10 MIPI CSI-2 RAW10 capture.
+SM7675 dual-camera pure-kernel AVStream (ks.sys) driver exposing native Windows Camera interfaces for Rear OV13B10 and Front OV08D10.
 
 ## 中文摘要
 
-SM7675 双摄 KMDF 驱动，支持后摄 OV13B10 与前摄 OV08D10 原生上电读 ID 及后摄 Stage 1 MIPI CSI-2 RAW10 实机抓帧。
+SM7675 双摄纯内核 AVStream (`ks.sys`) 驱动，单 ACPI 节点原生暴露后摄 OV13B10（1024×576@30fps NV12）与前摄 OV08D10（1600×1200@30fps NV12）Windows 相机接口。

@@ -54,7 +54,7 @@ Xiaomi Pad 7（`uke`，Qualcomm SM7675，Adreno 732）的 Windows on ARM 驱动�
 | `uke-audio` | ACCEPTED | AudioReach 播放/采集驱动，含四路 FS19xx 功放与 WCD939x codec 配置。 |
 | `uke-adsp` | PARTIAL | ADSP PIL/GLINK/GPR/QRTR 核心子系统驱动。 |
 | `uke-pen` | ACCEPTED | 集成手写笔 HID 驱动，融合 Novatek 触控面板手笔帧与 BLE 压感上报。 |
-| `uke-camera` | PARTIAL | SM7675 双摄 KMDF 驱动，支持后摄 OV13B10 与前摄 OV08D10 原生上电读 ID 及后摄 Stage 1 MIPI CSI-2 RAW10 实机抓帧。 |
+| `uke-camera` | ACCEPTED | SM7675 双摄纯内核 AVStream (`ks.sys`) 驱动，单 ACPI 节点原生暴露后摄 OV13B10（1024×576@30fps NV12）与前摄 OV08D10（1600×1200@30fps NV12）Windows 相机接口。 |
 | `uke-gpu` | RESEARCHING | Adreno 732 WDDM GPU 核心（SMMU、VA、上下文、内存、分配/故障/调度）；离线已验证，不做真机 GPU 验证声明。 |
 | `uke-touch-thp` | OFFLINE | 离线 Novatek THP 帧解码组件（5432 字节帧、60x40 矩阵、几何校验、触点跟踪）。 |
 

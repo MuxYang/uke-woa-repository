@@ -37,13 +37,19 @@
 #define IOCTL_UKE_CAM_CAPTURE_RAW \
     CTL_CODE(FILE_DEVICE_UNKNOWN, UKE_CAM_IOCTL_BASE + 6, METHOD_BUFFERED, FILE_READ_DATA | FILE_WRITE_DATA)
 
-#define UKE_CAM_CAP_FLAG_COLORBAR     (1U << 0)  /* OV13B10 0x5080=0x81 vertical color bar test pattern */
+#define UKE_CAM_CAP_FLAG_COLORBAR     (1U << 0)  /* OV13B10 0x5080=0x80 / OV08D10 P1 0x12=0x01 color bar */
 #define UKE_CAM_CAP_FLAG_FRAME_BASED  (1U << 1)  /* IFE-Lite WM0 frame-based mode (0x00010001) */
+#define UKE_CAM_CAP_FLAG_FRONT        (1U << 2)  /* Capture Front OV08D10 (3264x2448) instead of Rear OV13B10 */
 
 #define UKE_CAM_MODE2_WIDTH           2104U
 #define UKE_CAM_MODE2_HEIGHT          1184U
 #define UKE_CAM_MODE2_STRIDE          2640U      /* ALIGNUP(2104 * 5 / 4, 16) = 2640 B */
 #define UKE_CAM_MODE2_FRAME_BYTES     (UKE_CAM_MODE2_STRIDE * UKE_CAM_MODE2_HEIGHT) /* 3,125,760 B */
+
+#define UKE_CAM_FRONT_WIDTH           3264U
+#define UKE_CAM_FRONT_HEIGHT          2448U
+#define UKE_CAM_FRONT_STRIDE          4080U      /* 3264 * 5 / 4 = 4080 B (16B-aligned) */
+#define UKE_CAM_FRONT_FRAME_BYTES     (UKE_CAM_FRONT_STRIDE * UKE_CAM_FRONT_HEIGHT) /* 9,987,840 B */
 
 typedef struct _UKE_CAM_CAPTURE_REQ {
     ULONG Size;          /* sizeof(UKE_CAM_CAPTURE_REQ) */

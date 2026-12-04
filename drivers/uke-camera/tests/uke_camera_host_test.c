@@ -5,6 +5,7 @@
  */
 #include "uke_camera_model.h"
 #include "uke_camera_hw.h"
+#include "uke_camera_isp.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1490,6 +1491,132 @@ static void TestFrontMidStepFaultsAndPreInit(void)
     MockPlatformFree(&m);
 }
 
+static void PackRaw10Quad(uke_u8 *dst5, uke_u32 p0, uke_u32 p1, uke_u32 p2, uke_u32 p3)
+{
+    dst5[0] = (uke_u8)((p0 >> 2U) & 0xFFU);
+    dst5[1] = (uke_u8)((p1 >> 2U) & 0xFFU);
+    dst5[2] = (uke_u8)((p2 >> 2U) & 0xFFU);
+    dst5[3] = (uke_u8)((p3 >> 2U) & 0xFFU);
+    dst5[4] = (uke_u8)((p0 & 3U) | ((p1 & 3U) << 2U) | ((p2 & 3U) << 4U) | ((p3 & 3U) << 6U));
+}
+
+static void TestStage2IspAndAeAwb(void)
+{
+    UKE_ISP_GEOM rearGeom, frontGeom, tinyGeom;
+    UKE_ISP_STATE st;
+    UKE_ISP_STATS stats;
+    uke_u8 raw[16 * 20];
+    uke_u8 scratch[4 * 20];
+    uke_u8 nv12[8 * 8 * 3 / 2];
+    uke_u32 i, r, c;
+    uke_u32 newExp = 0U, newGain = 0U;
+    int aeChanged = 0;
+
+    /* 1. Geometry invariants */
+    UkeIspGetRearGeom(&rearGeom);
+    UkeIspGetFrontGeom(&frontGeom);
+    CHECK_EQ(rearGeom.OutWidth, 1024U);
+    CHECK_EQ(rearGeom.OutHeight, 576U);
+    CHECK_EQ(rearGeom.CropX % 4U, 0U);
+    CHECK_EQ(rearGeom.CropY % 2U, 0U);
+    CHECK_EQ(frontGeom.OutWidth, 1600U);
+    CHECK_EQ(frontGeom.OutHeight, 1200U);
+    CHECK_EQ(frontGeom.CropX % 4U, 0U);
+    CHECK_EQ(frontGeom.CropY % 2U, 0U);
+
+    /* 2. sRGB LUT monotonicity & endpoints */
+    CHECK_EQ(UkeIspSrgbLutLookup(0U), 0U);
+    CHECK_EQ(UkeIspSrgbLutLookup(1023U), 255U);
+    CHECK_EQ(UkeIspSrgbLutLookup(2000U), 255U);
+    CHECK(UkeIspSrgbLutLookup(256U) > 120U && UkeIspSrgbLutLookup(256U) < 160U);
+    for (i = 1U; i < 1024U; ++i) {
+        CHECK(UkeIspSrgbLutLookup(i) >= UkeIspSrgbLutLookup(i - 1U));
+    }
+
+    /* 3. Synthetic 16x16 RGGB RAW10 -> 8x8 NV12 (unit AWB = 256) */
+    tinyGeom.SrcWidth   = 16U;
+    tinyGeom.SrcHeight  = 16U;
+    tinyGeom.SrcStride  = 20U;
+    tinyGeom.CropX      = 0U;
+    tinyGeom.CropY      = 0U;
+    tinyGeom.OutWidth   = 8U;
+    tinyGeom.OutHeight  = 8U;
+    tinyGeom.BlackLevel = 64U;
+
+    /* 3a. Pure Gray (R=G=B=576 -> linear 512 -> sRGB ~188 -> Y ~177, U=128, V=128) */
+    for (r = 0U; r < 16U; ++r) {
+        for (c = 0U; c < 4U; ++c) {
+            PackRaw10Quad(&raw[r * 20U + c * 5U], 576U, 576U, 576U, 576U);
+        }
+    }
+    UkeIspStateInit(&st, 0U);
+    st.RGainQ8 = 256U; st.GGainQ8 = 256U; st.BGainQ8 = 256U;
+    memset(nv12, 0, sizeof(nv12));
+    CHECK_EQ(UkeIspConvertRaw10ToNv12(&tinyGeom, raw, scratch, nv12, &st, &stats), 1);
+    CHECK(nv12[0] >= 170U && nv12[0] <= 185U);
+    CHECK(nv12[64] >= 126U && nv12[64] <= 130U); /* U neutral ~128 */
+    CHECK(nv12[65] >= 126U && nv12[65] <= 130U); /* V neutral ~128 */
+    CHECK(stats.SampleCount >= 1U);
+
+    /* 3b. Pure Red (R=1023, G=64, B=64 -> high V > 220, low U < 100) */
+    for (r = 0U; r < 16U; r += 2U) {
+        for (c = 0U; c < 4U; ++c) {
+            PackRaw10Quad(&raw[r * 20U + c * 5U], 1023U, 64U, 1023U, 64U);
+            PackRaw10Quad(&raw[(r + 1U) * 20U + c * 5U], 64U, 64U, 64U, 64U);
+        }
+    }
+    CHECK_EQ(UkeIspConvertRaw10ToNv12(&tinyGeom, raw, scratch, nv12, &st, &stats), 1);
+    CHECK(nv12[64] < 100U);  /* U low for red */
+    CHECK(nv12[65] > 220U);  /* V high for red */
+
+    /* 3c. Pure Blue (R=64, G=64, B=1023 -> high U > 220, low V < 120) */
+    for (r = 0U; r < 16U; r += 2U) {
+        for (c = 0U; c < 4U; ++c) {
+            PackRaw10Quad(&raw[r * 20U + c * 5U], 64U, 64U, 64U, 64U);
+            PackRaw10Quad(&raw[(r + 1U) * 20U + c * 5U], 64U, 1023U, 64U, 1023U);
+        }
+    }
+    CHECK_EQ(UkeIspConvertRaw10ToNv12(&tinyGeom, raw, scratch, nv12, &st, &stats), 1);
+    CHECK(nv12[64] > 220U);  /* U high for blue */
+    CHECK(nv12[65] < 120U);  /* V low for blue */
+
+    /* 4. Gray-World AWB & 10 Hz AE convergence tests */
+    UkeIspStateInit(&st, 0U);
+    st.RGainQ8 = 256U; st.BGainQ8 = 256U;
+    stats.SampleCount = 100U;
+    stats.SumR = 10000ULL;
+    stats.SumG = 20000ULL;
+    stats.SumB = 10000ULL;
+    stats.MeanY = 50U; /* too dark -> AE should increase exp/gain on 3rd frame */
+    UkeIspUpdateAeAwb(&st, &stats, &newExp, &newGain, &aeChanged);
+    CHECK_EQ(aeChanged, 0); /* Frame 1: AWB updates, AE waits for Frame 3 */
+    CHECK(st.RGainQ8 > 256U);
+    CHECK(st.BGainQ8 > 256U);
+    UkeIspUpdateAeAwb(&st, &stats, &newExp, &newGain, &aeChanged);
+    CHECK_EQ(aeChanged, 0); /* Frame 2 */
+    {
+        uke_u64 oldProd = (uke_u64)st.ExpLines * (uke_u64)st.GainReg;
+        UkeIspUpdateAeAwb(&st, &stats, &newExp, &newGain, &aeChanged);
+        CHECK_EQ(aeChanged, 1); /* Frame 3: AE increases exposure product */
+        CHECK(((uke_u64)newExp * (uke_u64)newGain) > oldProd);
+    }
+
+    /* 5. Manual WB & Manual EV override */
+    st.AwbAuto = 0U;
+    st.ManualWbKelvin = 6500U;
+    st.AeAuto = 0U;
+    st.ManualExpEv = -1;
+    UkeIspUpdateAeAwb(&st, &stats, &newExp, &newGain, &aeChanged);
+    CHECK_EQ(newExp, UKE_ISP_REAR_EXP_MAX);
+    CHECK_EQ(newGain, UKE_ISP_REAR_GAIN_MIN);
+    CHECK(st.RGainQ8 > st.BGainQ8);
+
+    /* 6. Invalid parameter rejection */
+    CHECK_EQ(UkeIspConvertRaw10ToNv12(0, raw, scratch, nv12, &st, &stats), 0);
+    tinyGeom.CropX = 2U; /* not multiple of 4 */
+    CHECK_EQ(UkeIspConvertRaw10ToNv12(&tinyGeom, raw, scratch, nv12, &st, &stats), 0);
+}
+
 int main(void)
 {
     TestCciEncoding();
@@ -1505,6 +1632,7 @@ int main(void)
     TestFrontFifoAndPreExistingSmr();
     TestFrontNackFallbackAndQup1WasOn();
     TestFrontMidStepFaultsAndPreInit();
+    TestStage2IspAndAeAwb();
 
     printf("UKE_CAMERA_HOST_TEST checks=%u failures=%u\n", g_checks, g_failures);
     if (g_failures == 0) {

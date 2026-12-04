@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # build_tests.ps1 - Stage 7 SMMU extension: build & run host unit tests (x64 MSVC).
 # Pure host: no device, no kernel, no deployment.
 param(

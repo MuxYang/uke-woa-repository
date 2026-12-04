@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # build_tests.ps1 - Stage 7-C2: build & run host unit tests for Allocation core.
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot

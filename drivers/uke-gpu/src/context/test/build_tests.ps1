@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # build_tests.ps1 - Stage 7-C1: build & run host unit tests for per-context parity.
 param(
     [string]$MsvcToolsDir = $env:UKE_MSVC_TOOLS_DIR

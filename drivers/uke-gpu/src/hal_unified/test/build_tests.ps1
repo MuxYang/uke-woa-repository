@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # build_tests.ps1 - Stage 7-B10: build & run unified GPU memory HAL integration tests.
 param(
     [string]$MsvcToolsDir = $env:UKE_MSVC_TOOLS_DIR

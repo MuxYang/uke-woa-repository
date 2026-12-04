@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # build_tests.ps1 - Stage 7-B: build & run host unit tests for uke_va.c (x64 MSVC).
 # No device, no kernel: safe (zero BSOD risk).
 param(

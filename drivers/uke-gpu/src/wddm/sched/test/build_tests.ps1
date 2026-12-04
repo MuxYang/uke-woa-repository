@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: MIT
 # build_tests.ps1 - Stage 7-C3: build & run host unit tests for Fence/Submit core.
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot

@@ -63,6 +63,7 @@ typedef struct _UKE_CAM_CTX {
     PVOID Qup1Se0Base;
     PVOID SmmuBase;
     PVOID Csiphy1Base;
+    PVOID Csiphy4Base;
     PVOID IfeLite0Base;
     PVOID CpasTopBase;
     PVOID CamCestaBase;
@@ -314,6 +315,10 @@ static VOID UkeCamUnmapSelfPowerMmio(PUKE_CAM_CTX ctx)
         MmUnmapIoSpace(ctx->IfeLite0Base, UKE_CAM_IFE_LITE0_SIZE);
         ctx->IfeLite0Base = NULL;
     }
+    if (ctx->Csiphy4Base != NULL) {
+        MmUnmapIoSpace(ctx->Csiphy4Base, UKE_CAM_CSIPHY4_SIZE);
+        ctx->Csiphy4Base = NULL;
+    }
     if (ctx->Csiphy1Base != NULL) {
         MmUnmapIoSpace(ctx->Csiphy1Base, UKE_CAM_CSIPHY1_SIZE);
         ctx->Csiphy1Base = NULL;
@@ -387,6 +392,7 @@ static VOID UkeCamInitSelfPower(PUKE_CAM_CTX ctx)
     ctx->Qup1Se0Base         = UkeCamMapFixedMmio(UKE_CAM_QUP1_SE0_BASE, UKE_CAM_QUP1_SE0_SIZE);
     ctx->SmmuBase            = UkeCamMapFixedMmio(UKE_CAM_APPS_SMMU_BASE, UKE_CAM_APPS_SMMU_SIZE);
     ctx->Csiphy1Base         = UkeCamMapFixedMmio(UKE_CAM_CSIPHY1_BASE, UKE_CAM_CSIPHY1_SIZE);
+    ctx->Csiphy4Base         = UkeCamMapFixedMmio(UKE_CAM_CSIPHY4_BASE, UKE_CAM_CSIPHY4_SIZE);
     ctx->IfeLite0Base        = UkeCamMapFixedMmio(UKE_CAM_IFE_LITE0_BASE, UKE_CAM_IFE_LITE0_SIZE);
     ctx->CpasTopBase         = UkeCamMapFixedMmio(UKE_CAM_CPAS_TOP_BASE, UKE_CAM_CPAS_TOP_SIZE);
     ctx->CamCestaBase        = UkeCamMapFixedMmio(UKE_CAM_CESTA_BASE, UKE_CAM_CESTA_SIZE);
@@ -415,6 +421,8 @@ static VOID UkeCamInitSelfPower(PUKE_CAM_CTX ctx)
     mmio.SmmuSize            = (ctx->SmmuBase != NULL) ? UKE_CAM_APPS_SMMU_SIZE : 0U;
     mmio.Csiphy1Base         = (volatile uke_u8 *)ctx->Csiphy1Base;
     mmio.Csiphy1Size         = (ctx->Csiphy1Base != NULL) ? UKE_CAM_CSIPHY1_SIZE : 0U;
+    mmio.Csiphy4Base         = (volatile uke_u8 *)ctx->Csiphy4Base;
+    mmio.Csiphy4Size         = (ctx->Csiphy4Base != NULL) ? UKE_CAM_CSIPHY4_SIZE : 0U;
     mmio.IfeLite0Base        = (volatile uke_u8 *)ctx->IfeLite0Base;
     mmio.IfeLite0Size        = (ctx->IfeLite0Base != NULL) ? UKE_CAM_IFE_LITE0_SIZE : 0U;
     mmio.CpasTopBase         = (volatile uke_u8 *)ctx->CpasTopBase;
@@ -945,9 +953,11 @@ static VOID EvtIoCaptureRaw(WDFQUEUE Queue, WDFREQUEST Request, size_t OutputLen
     NTSTATUS status;
     PHYSICAL_ADDRESS low = { 0 }, high, boundary = { 0 }, pa;
     PVOID dmaVa = NULL;
-    const ULONG allocBytes = 0x002FC000UL; /* 3,129,344 B (4 KiB-aligned, covers 2640*1184 = 3,125,760 B) */
+    ULONG allocBytes;
+    ULONG frameW, frameH, frameStride, frameBytes;
     ULONG copyFrameBytes = 0;
     size_t totalOut = sizeof(UKE_CAM_CAPTURE_HDR);
+    BOOLEAN wantFront;
 
     if (ctx->Stopping) {
         WdfRequestComplete(Request, STATUS_DEVICE_NOT_READY);
@@ -967,6 +977,13 @@ static VOID EvtIoCaptureRaw(WDFQUEUE Queue, WDFREQUEST Request, size_t OutputLen
             RtlCopyMemory(&req, inBuf, sizeof(req));
         }
     }
+
+    wantFront   = ((req.Flags & UKE_CAM_CAP_FLAG_FRONT) != 0U) ? TRUE : FALSE;
+    frameW      = wantFront ? UKE_CAM_FRONT_WIDTH       : UKE_CAM_MODE2_WIDTH;
+    frameH      = wantFront ? UKE_CAM_FRONT_HEIGHT      : UKE_CAM_MODE2_HEIGHT;
+    frameStride = wantFront ? UKE_CAM_FRONT_STRIDE      : UKE_CAM_MODE2_STRIDE;
+    frameBytes  = wantFront ? UKE_CAM_FRONT_FRAME_BYTES : UKE_CAM_MODE2_FRAME_BYTES;
+    allocBytes  = wantFront ? 0x00987000UL              : 0x002FC000UL;
 
     status = WdfRequestRetrieveOutputBuffer(Request, sizeof(UKE_CAM_CAPTURE_HDR), &outBuf, &outSz);
     if (!NT_SUCCESS(status)) {
@@ -988,23 +1005,34 @@ static VOID EvtIoCaptureRaw(WDFQUEUE Queue, WDFREQUEST Request, size_t OutputLen
     }
 
     RtlZeroMemory(&s1, sizeof(s1));
-    (void)UkeCamHwCaptureRearRaw10(&ctx->HwCtx,
-                                   req.Flags,
-                                   req.SettleCnt,
-                                   req.TimeoutMs,
-                                   (volatile uke_u8 *)dmaVa,
-                                   (uke_u64)pa.QuadPart,
-                                   UKE_CAM_MODE2_FRAME_BYTES,
-                                   &s1);
+    if (wantFront) {
+        (void)UkeCamHwCaptureFrontRaw10(&ctx->HwCtx,
+                                        req.Flags,
+                                        req.SettleCnt,
+                                        req.TimeoutMs,
+                                        (volatile uke_u8 *)dmaVa,
+                                        (uke_u64)pa.QuadPart,
+                                        frameBytes,
+                                        &s1);
+    } else {
+        (void)UkeCamHwCaptureRearRaw10(&ctx->HwCtx,
+                                       req.Flags,
+                                       req.SettleCnt,
+                                       req.TimeoutMs,
+                                       (volatile uke_u8 *)dmaVa,
+                                       (uke_u64)pa.QuadPart,
+                                       frameBytes,
+                                       &s1);
+    }
 
     RtlZeroMemory(&hdr, sizeof(hdr));
     hdr.Size             = sizeof(hdr);
     hdr.HwError          = s1.HwError;
     hdr.LastStep         = s1.LastStep;
     hdr.FlagsUsed        = s1.FlagsUsed;
-    hdr.Width            = UKE_CAM_MODE2_WIDTH;
-    hdr.Height           = UKE_CAM_MODE2_HEIGHT;
-    hdr.Stride           = UKE_CAM_MODE2_STRIDE;
+    hdr.Width            = frameW;
+    hdr.Height           = frameH;
+    hdr.Stride           = frameStride;
     hdr.SensId           = s1.SensId;
     hdr.SidUsed          = s1.SidUsed;
     hdr.RegsWritten      = s1.RegsWritten;
@@ -1042,8 +1070,8 @@ static VOID EvtIoCaptureRaw(WDFQUEUE Queue, WDFREQUEST Request, size_t OutputLen
     hdr.GccSfAxiCbcr     = s1.GccSfAxiCbcr;
     hdr.CestaNd0Sts      = s1.CestaNd0Sts;
 
-    if (outSz >= sizeof(UKE_CAM_CAPTURE_HDR) + UKE_CAM_MODE2_FRAME_BYTES) {
-        copyFrameBytes = UKE_CAM_MODE2_FRAME_BYTES;
+    if (outSz >= sizeof(UKE_CAM_CAPTURE_HDR) + frameBytes) {
+        copyFrameBytes = frameBytes;
         hdr.FrameBytes = copyFrameBytes;
         RtlCopyMemory((PUCHAR)outBuf + sizeof(UKE_CAM_CAPTURE_HDR), dmaVa, copyFrameBytes);
         totalOut = sizeof(UKE_CAM_CAPTURE_HDR) + copyFrameBytes;

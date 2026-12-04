@@ -1008,9 +1008,12 @@ int UkeTouchTrackProcessThp(
                 continue;
             }
             best = into[p];
-            if (best >= 0 && best < npeaks &&
-                (peaks[q].Value > peaks[best].Value || (peaks[q].Value == peaks[best].Value && q < best))) {
-                into[p] = q;
+            if (best >= 0 && best < npeaks) {
+                uke_i32 qVal = peaks[q].Value;
+                uke_i32 bestVal = peaks[best].Value;
+                if (qVal > bestVal || (qVal == bestVal && q < best)) {
+                    into[p] = q;
+                }
             }
         }
     }
