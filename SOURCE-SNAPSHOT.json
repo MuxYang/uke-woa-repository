@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-04T11:48:46",
+  "generated_at": "2026-12-04T12:28:19",
   "woa_root": "E:\\!PROJECT_MIPAD7_WINARM\\WoA",
   "repo_root": "E:\\!PROJECT_MIPAD7_WINARM\\opensource\\uke-woa-repository",
   "file_count": 319,
@@ -1891,8 +1891,8 @@
     {
       "path": "tools/codeql_build.py",
       "source": "scaffold:tools/codeql_build.py",
-      "bytes": 12360,
-      "sha256": "833a5efe915dc934ae59b238c0459227e1e3cf1ef20e42d76825eb06f3d0afb6"
+      "bytes": 14052,
+      "sha256": "79ff5f47dd403c4a83759f737094f8a6c33ee2c6c2f72079aebdfdb8e334b6f4"
     },
     {
       "path": "tools/manifest/drivers.json",

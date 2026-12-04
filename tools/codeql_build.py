@@ -112,9 +112,23 @@ def latest_subdir(parent: Path) -> Path | None:
     return dirs[0] if dirs else None
 
 
+# The uke-gpu core is published device-independent and host-only: every module
+# selects its user-mode path via a *_HOST_TEST macro. The kernel glues below
+# require frozen Stage 6 headers that are intentionally not published here.
+GPU_HOST_ONLY = True
+GPU_KERNEL_GLUE = {"uke_smmu_hw_backend.c", "uke_va_smmu_backend.c"}
+GPU_HOST_DEFINES = [
+    "/DUKE_SMMU_HOST_TEST=1", "/DUKE_VA_HOST_TEST=1", "/DUKE_CONTEXT_HOST_TEST=1",
+    "/DUKE_ALLOC_HOST_TEST=1", "/DUKE_FAULT_HOST_TEST=1", "/DUKE_SCHED_HOST_TEST=1",
+    "/DB9_5_HOST_TEST=1",
+]
+
+
 def classify_file(path: Path) -> str:
     txt = path.read_text(encoding="utf-8", errors="replace")
     rel = path.relative_to(REPO).as_posix().lower()
+    if GPU_HOST_ONLY and rel.startswith("drivers/uke-gpu/"):
+        return "gpuhost"
     if "tests/" in rel or rel.endswith("_host_test.c") or rel.endswith("_hand_test.c"):
         return "host"
     if "<wificx.h>" in txt or "wificx" in rel:
@@ -206,11 +220,25 @@ def main() -> int:
 
     for src in sources:
         rel = src.relative_to(REPO).as_posix()
+        if GPU_HOST_ONLY and src.name in GPU_KERNEL_GLUE and \
+                rel.startswith("drivers/uke-gpu/"):
+            skipped += 1
+            continue
         kind = classify_file(src)
         is_cpp = src.suffix.lower() == ".cpp"
         obj_file = obj_root / (rel.replace("/", "_").replace("\\", "_") + ".obj")
 
         inc_dirs = [str(src.parent)]
+        if kind == "gpuhost":
+            # Every GPU module resolves its own and shared headers from src/.
+            gpu_src = REPO / "drivers/uke-gpu/src"
+            if gpu_src.is_dir() and str(gpu_src) not in inc_dirs:
+                inc_dirs.append(str(gpu_src))
+            # Tests use ../<module>/ and cross-module relative includes.
+            if src.parent.name == "test":
+                parent_src = src.parent.parent
+                if parent_src.is_dir() and str(parent_src) not in inc_dirs:
+                    inc_dirs.append(str(parent_src))
         # Include sibling src/ directory for tests/ and bridge/
         if (src.parent.parent / "src").is_dir():
             inc_dirs.append(str(src.parent.parent / "src"))
@@ -262,6 +290,12 @@ def main() -> int:
                 cmd.extend(["/TP", "/Zc:wchar_t", "/EHs-c-", "/GR-", "/Zc:sizedDealloc-"])
             else:
                 cmd.append("/TC")
+        elif kind == "gpuhost":
+            # Host-only device-independent core: no WDK/kernel headers needed.
+            sys_inc = um_inc
+            cmd.extend(["/D_CRT_SECURE_NO_WARNINGS", "/D_WIN32_WINNT=0x0A00", "/TC", "/std:c11"])
+            cmd.extend(GPU_HOST_DEFINES)
+            inc_dirs.append(str(REPO / "drivers/uke-gpu/src"))
         elif kind == "umdf":
             if not umdf_inc:
                 skipped += 1
