@@ -2,7 +2,7 @@
   "generated_at": "2026-12-04T13:02:37",
   "woa_root": "redacted-local-workspace",
   "repo_root": "redacted-local-workspace",
-  "file_count": 394,
+  "file_count": 417,
   "files": [
     {
       "path": ".gitattributes",
@@ -1833,6 +1833,121 @@
       "path": "drivers/uke-wpss/src/uke_wpss_wmi.h",
       "size": 42558,
       "sha256": "e843120da652a79f228612ed0ef58d55a15aaa90ae47acca917539bf411c1c64"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/COPYING.AGPL-3.0",
+      "size": 34523,
+      "sha256": "0d96a4ff68ad6d4b6f1f30f713b18d5184912ba8dd389f86aa7710db079abcb0"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/NOTICE.md",
+      "size": 1592,
+      "sha256": "83749cf156559811e03397372e3d04e3308a20656f7bbed1a545cc18718c5885"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/README.md",
+      "size": 4598,
+      "sha256": "2a12641417b56985130c7b97b8dd32e695b1d92e50e561501b32e8266a44d51f"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/inf/Adreno732.inf",
+      "size": 2893,
+      "sha256": "d140eb3d2f6393b00b1fb2b1541ae3a289cae1b8ed52faee48ead655a7848af3"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/scripts/build_kmd_arm64.ps1",
+      "size": 4785,
+      "sha256": "031cfa79e0168abf5a84a7071fafeb71120b4a2972df88fb9ebd5ca86d7ab6bb"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/src/a740_pm4.h",
+      "size": 3073,
+      "sha256": "23859d1d0c34db9b47f7bdf505ad2b6ecfcb873b059153c6690fd294831e2945"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/src/a740_sched.c",
+      "size": 22225,
+      "sha256": "8879f6ede247eaa81d52999bc3a46bfafe6788e8271f457cc7ef33c08c56433f"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/src/a740_sched.h",
+      "size": 14676,
+      "sha256": "6fddc0b7ad6962d934649f9fbe8d7f2bb589c31b7fbd3235624301111f42a33a"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/src/adreno740.h",
+      "size": 15269,
+      "sha256": "9542066f0ecddde0ef06626899718bf64aa708f23740225b4744d44d45ed9ea3"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/src/adreno740_escape.h",
+      "size": 2351,
+      "sha256": "1412e3cdd3fb12f7aa57bbd0d1caaea888e7fed3d42860d542280d93d24c2d62"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/src/ddi.c",
+      "size": 104973,
+      "sha256": "9dd94e83dd4ff3257f4926709d2aaee3c61eaf21f25577ab4e977cade4974ac3"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/src/disp.c",
+      "size": 129692,
+      "sha256": "05c776614135fc650a94c0a116af7f2746aaead5116bd8b1b6095a20b4377a73"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/src/dp.c",
+      "size": 34452,
+      "sha256": "3a759d218443a0b8f910f2b9a9fc18d3b3878037e8fed88ef463534e3f942ca7"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/src/dp.h",
+      "size": 13266,
+      "sha256": "a344f131b5c2a985f6c4375b9ea36b31005b64e4b73555768fe9b382631beb70"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/src/eng.c",
+      "size": 19052,
+      "sha256": "1b6e0a948d58d26beb8fb4147b8fa83803989b0a8eb5708de5d4f394506d160b"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/src/hw.c",
+      "size": 216173,
+      "sha256": "a88b8602c2b9190244a39e6ef5dd3d061595c973868f46c336313d25e6d8905b"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/src/log.c",
+      "size": 13973,
+      "sha256": "2b6a3b887f8a08b6e5311784c45a3c93bbc1f0b7b5f82d6388a0d122ab3cc281"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/src/mdp_scanout.h",
+      "size": 2390,
+      "sha256": "5119236dfcdb5ae106cadb1db8f4ec197799d44103900a6bb4380daa62898a9c"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/src/msm.c",
+      "size": 126197,
+      "sha256": "1594a241c270896b3f72e20a7574b5c77ec6771bf4577574e956c54cef67fa0b"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/src/msm_drm_k.h",
+      "size": 8038,
+      "sha256": "3d461ce391331f921c4db71c7172bfe34cacbc154d573ab63fd901772ff76b1c"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/src/msm_validate.h",
+      "size": 8421,
+      "sha256": "7de88aa99ed6e4647379687767fba83ebde6822b00ba09bce291680672a87ed1"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/src/smc_arm64.S",
+      "size": 527,
+      "sha256": "487c3796c7594210ee1637e815fd2dc950e6ea9cc0ce4ceae36d0b427ca04d75"
+    },
+    {
+      "path": "gpl/uke-gpu-a732/src/uke_a732_cfg.h",
+      "size": 7795,
+      "sha256": "e2006a72d6782f6f7fdf88f5e0272a7203d8b23ec93f26e585cf44cb268756b4"
     },
     {
       "path": "gpl/uke-touch-thp/COPYING.GPL-3.0",
