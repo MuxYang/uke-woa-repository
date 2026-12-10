@@ -16,6 +16,7 @@
 #include "uke_ssc_proto.h"
 #include "uke_tftp.h"
 #include "uke_fastrpc.h"
+#include "uke_sensors_telemetry.h"
 #include <uke/adsp_ioctl.h>
 
 #define UKE_SENSOR_COUNT            4U
@@ -29,6 +30,9 @@
 #define UKE_REG_PARAMS_PATH         L"SYSTEM\\CurrentControlSet\\Services\\uke_sensors\\Parameters"
 #define UKE_TFTP_ROOT_DIR_W         L"C:\\Windows\\System32\\drivers\\uke_sensors"
 #define UKE_ADSP_FW_FALLBACK_W      L"C:\\Windows\\System32\\drivers\\uke_adsp"
+
+/* Read once in DriverEntry before any device can start. */
+static BOOLEAN g_DebugFileLogs;
 
 /* Persistent unique IDs for Xiaomi Pad 7 SSC sensors */
 static const GUID g_PuidAccel   = { 0x7a1e2c01, 0x7675, 0x4a01, { 0x91, 0x01, 0x55, 0x4b, 0x45, 0x41, 0x43, 0x43 } };
@@ -59,9 +63,49 @@ typedef struct _UKE_SENSOR_CTX {
     float                Thresholds[3];
 } UKE_SENSOR_CTX, *PUKE_SENSOR_CTX;
 
+typedef struct _UKE_SENSOR_DIAG {
+    BOOLEAN Present;
+    BOOLEAN SuidFound;
+    ULONG SampleCount;
+    UINT32 SampleValueCount;
+    UINT32 SampleStatus;
+    UKE_SSC_SUID Suid;
+    char SscName[64];
+    float LastVals[3];
+} UKE_SENSOR_DIAG;
+
+typedef struct _UKE_SENSOR_TELEMETRY {
+    BOOLEAN SscFound;
+    UINT32 SscNode;
+    UINT32 SscPort;
+    UINT32 LastError;
+    UINT32 FastRpcAttached;
+    UINT32 FastRpcSmmuOk;
+    UINT32 FastRpcStage;
+    UINT32 FastRpcLastErr;
+    UINT32 ReqCount;
+    UINT32 OpenOkCount;
+    UINT32 OpenErrCount;
+    UINT32 ReadBytes;
+    UINT32 LastMethod;
+    UINT32 LastResult;
+    UINT32 RrqCount;
+    UINT32 WrqCount;
+    UINT32 ErrCount;
+    UINT32 BytesSent;
+    UINT32 BytesRecvd;
+    UKE_SENSOR_DIAG Sensors[UKE_SENSOR_COUNT];
+} UKE_SENSOR_TELEMETRY;
+
 typedef struct _UKE_DEV_CTX {
     WDFDEVICE        Device;
-    CRITICAL_SECTION Lock;
+    CRITICAL_SECTION TelemetryLock;
+    UKE_SENSOR_TELEMETRY Telemetry;
+    BOOLEAN          TelemetryDirty;
+    BOOLEAN          TelemetryUrgent;
+    BOOLEAN          TelemetryStopping;
+    HANDLE           TelemetryThread;
+    HANDLE           TelemetryEvent;
     HANDLE           WorkerThread;
     HANDLE           TftpThread;
     HANDLE           FastRpcThread;
@@ -116,62 +160,62 @@ static VOID WriteRegDword(_In_ PCWSTR Name, _In_ DWORD Value)
     }
 }
 
-static VOID FlushTelemetry(_In_ PUKE_DEV_CTX Dev)
+static VOID FlushTelemetry(_In_ WDFDEVICE Device, _In_ const UKE_SENSOR_TELEMETRY *Diag)
 {
-    WriteDevDiag(Dev->Device, L"SscServiceFound", Dev->SscFound ? 1U : 0U);
-    WriteDevDiag(Dev->Device, L"SscNode", Dev->SscNode);
-    WriteDevDiag(Dev->Device, L"SscPort", Dev->SscPort);
-    WriteDevDiag(Dev->Device, L"LastError", Dev->LastError);
-    WriteRegDword(L"SscServiceFound", Dev->SscFound ? 1U : 0U);
-    WriteRegDword(L"SscNode", Dev->SscNode);
-    WriteRegDword(L"SscPort", Dev->SscPort);
-    WriteRegDword(L"LastError", Dev->LastError);
-    WriteRegDword(L"TftpRrqCount", Dev->TftpSrv.RrqCount);
-    WriteRegDword(L"TftpWrqCount", Dev->TftpSrv.WrqCount);
-    WriteRegDword(L"TftpErrCount", Dev->TftpSrv.ErrCount);
-    WriteRegDword(L"TftpBytesSent", Dev->TftpSrv.BytesSent);
-    WriteRegDword(L"TftpBytesRecvd", Dev->TftpSrv.BytesRecvd);
-    WriteRegDword(L"FastRpcAttached", Dev->FastRpcAttached);
-    WriteRegDword(L"FastRpcSmmuOk", Dev->FastRpcSmmuOk);
-    WriteRegDword(L"FastRpcStage", Dev->FastRpcStage);
-    WriteRegDword(L"FastRpcLastErr", Dev->FastRpcLastErr);
-    WriteRegDword(L"FastRpcReqCount", Dev->FrpcSrv.ReqCount);
-    WriteRegDword(L"FastRpcOpenOkCount", Dev->FrpcSrv.OpenOkCount);
-    WriteRegDword(L"FastRpcOpenErrCount", Dev->FrpcSrv.OpenErrCount);
-    WriteRegDword(L"FastRpcReadBytes", Dev->FrpcSrv.ReadBytes);
-    WriteRegDword(L"FastRpcLastMethod", Dev->FrpcSrv.LastMethod);
-    WriteRegDword(L"FastRpcLastResult", Dev->FrpcSrv.LastResult);
-    if (Dev->Sensors[UKE_SENSOR_IDX_ACCEL] != NULL) {
-        PUKE_SENSOR_CTX s = Dev->Sensors[UKE_SENSOR_IDX_ACCEL];
-        WriteDevDiag(Dev->Device, L"AccelSuidFound", s->SuidFound ? 1U : 0U);
-        WriteDevDiag(Dev->Device, L"AccelSamples", s->SampleCount);
-        WriteDevDiag(Dev->Device, L"LastAccelX_mG", (ULONG)(INT32)(s->LastVals[0] * 1000.0f));
-        WriteDevDiag(Dev->Device, L"LastAccelY_mG", (ULONG)(INT32)(s->LastVals[1] * 1000.0f));
-        WriteDevDiag(Dev->Device, L"LastAccelZ_mG", (ULONG)(INT32)(s->LastVals[2] * 1000.0f));
+    WriteDevDiag(Device, L"SscServiceFound", Diag->SscFound ? 1U : 0U);
+    WriteDevDiag(Device, L"SscNode", Diag->SscNode);
+    WriteDevDiag(Device, L"SscPort", Diag->SscPort);
+    WriteDevDiag(Device, L"LastError", Diag->LastError);
+    WriteRegDword(L"SscServiceFound", Diag->SscFound ? 1U : 0U);
+    WriteRegDword(L"SscNode", Diag->SscNode);
+    WriteRegDword(L"SscPort", Diag->SscPort);
+    WriteRegDword(L"LastError", Diag->LastError);
+    WriteRegDword(L"TftpRrqCount", Diag->RrqCount);
+    WriteRegDword(L"TftpWrqCount", Diag->WrqCount);
+    WriteRegDword(L"TftpErrCount", Diag->ErrCount);
+    WriteRegDword(L"TftpBytesSent", Diag->BytesSent);
+    WriteRegDword(L"TftpBytesRecvd", Diag->BytesRecvd);
+    WriteRegDword(L"FastRpcAttached", Diag->FastRpcAttached);
+    WriteRegDword(L"FastRpcSmmuOk", Diag->FastRpcSmmuOk);
+    WriteRegDword(L"FastRpcStage", Diag->FastRpcStage);
+    WriteRegDword(L"FastRpcLastErr", Diag->FastRpcLastErr);
+    WriteRegDword(L"FastRpcReqCount", Diag->ReqCount);
+    WriteRegDword(L"FastRpcOpenOkCount", Diag->OpenOkCount);
+    WriteRegDword(L"FastRpcOpenErrCount", Diag->OpenErrCount);
+    WriteRegDword(L"FastRpcReadBytes", Diag->ReadBytes);
+    WriteRegDword(L"FastRpcLastMethod", Diag->LastMethod);
+    WriteRegDword(L"FastRpcLastResult", Diag->LastResult);
+    if (Diag->Sensors[UKE_SENSOR_IDX_ACCEL].Present) {
+        const UKE_SENSOR_DIAG *s = &Diag->Sensors[UKE_SENSOR_IDX_ACCEL];
+        WriteDevDiag(Device, L"AccelSuidFound", s->SuidFound ? 1U : 0U);
+        WriteDevDiag(Device, L"AccelSamples", s->SampleCount);
+        WriteDevDiag(Device, L"LastAccelX_mG", (ULONG)(INT32)(s->LastVals[0] * 1000.0f));
+        WriteDevDiag(Device, L"LastAccelY_mG", (ULONG)(INT32)(s->LastVals[1] * 1000.0f));
+        WriteDevDiag(Device, L"LastAccelZ_mG", (ULONG)(INT32)(s->LastVals[2] * 1000.0f));
         WriteRegDword(L"AccelSuidFound", s->SuidFound ? 1U : 0U);
         WriteRegDword(L"AccelSamples", s->SampleCount);
         WriteRegDword(L"LastAccelX_mG", (DWORD)(INT32)(s->LastVals[0] * 1000.0f));
         WriteRegDword(L"LastAccelY_mG", (DWORD)(INT32)(s->LastVals[1] * 1000.0f));
         WriteRegDword(L"LastAccelZ_mG", (DWORD)(INT32)(s->LastVals[2] * 1000.0f));
     }
-    if (Dev->Sensors[UKE_SENSOR_IDX_GYRO] != NULL) {
-        PUKE_SENSOR_CTX s = Dev->Sensors[UKE_SENSOR_IDX_GYRO];
-        WriteDevDiag(Dev->Device, L"GyroSuidFound", s->SuidFound ? 1U : 0U);
-        WriteDevDiag(Dev->Device, L"GyroSamples", s->SampleCount);
+    if (Diag->Sensors[UKE_SENSOR_IDX_GYRO].Present) {
+        const UKE_SENSOR_DIAG *s = &Diag->Sensors[UKE_SENSOR_IDX_GYRO];
+        WriteDevDiag(Device, L"GyroSuidFound", s->SuidFound ? 1U : 0U);
+        WriteDevDiag(Device, L"GyroSamples", s->SampleCount);
         WriteRegDword(L"GyroSuidFound", s->SuidFound ? 1U : 0U);
         WriteRegDword(L"GyroSamples", s->SampleCount);
     }
-    if (Dev->Sensors[UKE_SENSOR_IDX_ALS] != NULL) {
-        PUKE_SENSOR_CTX s = Dev->Sensors[UKE_SENSOR_IDX_ALS];
-        WriteDevDiag(Dev->Device, L"AlsSuidFound", s->SuidFound ? 1U : 0U);
-        WriteDevDiag(Dev->Device, L"AlsSamples", s->SampleCount);
-        WriteDevDiag(Dev->Device, L"LastLux_mLux", (ULONG)(INT32)(s->LastVals[0] * 1000.0f));
+    if (Diag->Sensors[UKE_SENSOR_IDX_ALS].Present) {
+        const UKE_SENSOR_DIAG *s = &Diag->Sensors[UKE_SENSOR_IDX_ALS];
+        WriteDevDiag(Device, L"AlsSuidFound", s->SuidFound ? 1U : 0U);
+        WriteDevDiag(Device, L"AlsSamples", s->SampleCount);
+        WriteDevDiag(Device, L"LastLux_mLux", (ULONG)(INT32)(s->LastVals[0] * 1000.0f));
         WriteRegDword(L"AlsSuidFound", s->SuidFound ? 1U : 0U);
         WriteRegDword(L"AlsSamples", s->SampleCount);
         WriteRegDword(L"LastLux_mLux", (DWORD)(INT32)(s->LastVals[0] * 1000.0f));
     }
-    if (Dev->Sensors[UKE_SENSOR_IDX_REAR_ALS] != NULL) {
-        PUKE_SENSOR_CTX s = Dev->Sensors[UKE_SENSOR_IDX_REAR_ALS];
+    if (Diag->Sensors[UKE_SENSOR_IDX_REAR_ALS].Present) {
+        const UKE_SENSOR_DIAG *s = &Diag->Sensors[UKE_SENSOR_IDX_REAR_ALS];
         WriteRegDword(L"RearAlsSuidFound", s->SuidFound ? 1U : 0U);
         WriteRegDword(L"RearAlsSamples", s->SampleCount);
         WriteRegDword(L"LastRearLux_mLux", (DWORD)(INT32)(s->LastVals[0] * 1000.0f));
@@ -186,30 +230,142 @@ static VOID FlushTelemetry(_In_ PUKE_DEV_CTX Dev)
         if (h != INVALID_HANDLE_VALUE) {
             char buf[768];
             DWORD bw = 0;
-            PUKE_SENSOR_CTX front = Dev->Sensors[UKE_SENSOR_IDX_ALS];
-            PUKE_SENSOR_CTX rear = Dev->Sensors[UKE_SENSOR_IDX_REAR_ALS];
+            const UKE_SENSOR_DIAG *front = &Diag->Sensors[UKE_SENSOR_IDX_ALS];
+            const UKE_SENSOR_DIAG *rear = &Diag->Sensors[UKE_SENSOR_IDX_REAR_ALS];
             int n = _snprintf_s(buf, sizeof(buf), _TRUNCATE,
                 "Ssc=%u(%u:%u) Err=%u FrpcAtt=%u Smmu=%u Stg=%u FErr=%u Reqs=%u OpenOk=%u OpenErr=%u RdB=%u LastM=%u LastR=%u\r\n"
                 "Accel=%u(%u:%.3f,%.3f,%.3f) Gyro=%u(%u) Als=%u(%u:%.1f) RearAls=%u(%u:%.1f)\r\n"
                 "Als name=%.63s suid=%016llx:%016llx n=%u status=%u; RearAls name=%.63s suid=%016llx:%016llx n=%u status=%u\r\n",
-                Dev->SscFound ? 1U : 0U, Dev->SscNode, Dev->SscPort, Dev->LastError,
-                Dev->FastRpcAttached, Dev->FastRpcSmmuOk, Dev->FastRpcStage, Dev->FastRpcLastErr,
-                Dev->FrpcSrv.ReqCount, Dev->FrpcSrv.OpenOkCount, Dev->FrpcSrv.OpenErrCount,
-                Dev->FrpcSrv.ReadBytes, Dev->FrpcSrv.LastMethod, Dev->FrpcSrv.LastResult,
-                Dev->Sensors[0] ? (Dev->Sensors[0]->SuidFound ? 1U : 0U) : 0U, Dev->Sensors[0] ? Dev->Sensors[0]->SampleCount : 0U,
-                Dev->Sensors[0] ? Dev->Sensors[0]->LastVals[0] : 0.0f, Dev->Sensors[0] ? Dev->Sensors[0]->LastVals[1] : 0.0f, Dev->Sensors[0] ? Dev->Sensors[0]->LastVals[2] : 0.0f,
-                Dev->Sensors[1] ? (Dev->Sensors[1]->SuidFound ? 1U : 0U) : 0U, Dev->Sensors[1] ? Dev->Sensors[1]->SampleCount : 0U,
-                Dev->Sensors[2] ? (Dev->Sensors[2]->SuidFound ? 1U : 0U) : 0U, Dev->Sensors[2] ? Dev->Sensors[2]->SampleCount : 0U,
-                Dev->Sensors[2] ? Dev->Sensors[2]->LastVals[0] : 0.0f,
-                Dev->Sensors[3] ? (Dev->Sensors[3]->SuidFound ? 1U : 0U) : 0U, Dev->Sensors[3] ? Dev->Sensors[3]->SampleCount : 0U,
-                Dev->Sensors[3] ? Dev->Sensors[3]->LastVals[0] : 0.0f,
-                front ? front->SscName : "", front ? front->Suid.High : 0ULL, front ? front->Suid.Low : 0ULL,
-                front ? front->SampleValueCount : 0U, front ? front->SampleStatus : 0U,
-                rear ? rear->SscName : "", rear ? rear->Suid.High : 0ULL, rear ? rear->Suid.Low : 0ULL,
-                rear ? rear->SampleValueCount : 0U, rear ? rear->SampleStatus : 0U);
+                Diag->SscFound ? 1U : 0U, Diag->SscNode, Diag->SscPort, Diag->LastError,
+                Diag->FastRpcAttached, Diag->FastRpcSmmuOk, Diag->FastRpcStage, Diag->FastRpcLastErr,
+                Diag->ReqCount, Diag->OpenOkCount, Diag->OpenErrCount,
+                Diag->ReadBytes, Diag->LastMethod, Diag->LastResult,
+                Diag->Sensors[0].SuidFound ? 1U : 0U, Diag->Sensors[0].SampleCount,
+                Diag->Sensors[0].LastVals[0], Diag->Sensors[0].LastVals[1], Diag->Sensors[0].LastVals[2],
+                Diag->Sensors[1].SuidFound ? 1U : 0U, Diag->Sensors[1].SampleCount,
+                Diag->Sensors[2].SuidFound ? 1U : 0U, Diag->Sensors[2].SampleCount,
+                Diag->Sensors[2].LastVals[0],
+                Diag->Sensors[3].SuidFound ? 1U : 0U, Diag->Sensors[3].SampleCount,
+                Diag->Sensors[3].LastVals[0],
+                front->SscName, front->Suid.High, front->Suid.Low,
+                front->SampleValueCount, front->SampleStatus,
+                rear->SscName, rear->Suid.High, rear->Suid.Low,
+                rear->SampleValueCount, rear->SampleStatus);
             if (n > 0) (void)WriteFile(h, buf, (DWORD)n, &bw, NULL);
             CloseHandle(h);
         }
+    }
+}
+
+/* Producers publish only the fields they own. The publisher never holds this
+ * lock while doing disk or registry I/O. */
+static VOID QueueTelemetryLocked(_Inout_ PUKE_DEV_CTX Dev, _In_ BOOLEAN Urgent)
+{
+    Dev->TelemetryDirty = TRUE;
+    if (Urgent && !Dev->TelemetryUrgent) {
+        Dev->TelemetryUrgent = TRUE;
+        SetEvent(Dev->TelemetryEvent);
+    }
+}
+
+static VOID UpdateFastRpcTelemetry(_Inout_ PUKE_DEV_CTX Dev)
+{
+    UKE_SENSOR_TELEMETRY *diag = &Dev->Telemetry;
+    BOOLEAN urgent;
+
+    EnterCriticalSection(&Dev->TelemetryLock);
+    urgent = diag->FastRpcAttached != Dev->FastRpcAttached || diag->FastRpcStage != Dev->FastRpcStage ||
+             diag->FastRpcLastErr != Dev->FastRpcLastErr || diag->FastRpcSmmuOk != Dev->FastRpcSmmuOk;
+    diag->FastRpcAttached = Dev->FastRpcAttached;
+    diag->FastRpcSmmuOk = Dev->FastRpcSmmuOk;
+    diag->FastRpcStage = Dev->FastRpcStage;
+    diag->FastRpcLastErr = Dev->FastRpcLastErr;
+    diag->ReqCount = Dev->FrpcSrv.ReqCount;
+    diag->OpenOkCount = Dev->FrpcSrv.OpenOkCount;
+    diag->OpenErrCount = Dev->FrpcSrv.OpenErrCount;
+    diag->ReadBytes = Dev->FrpcSrv.ReadBytes;
+    diag->LastMethod = Dev->FrpcSrv.LastMethod;
+    diag->LastResult = Dev->FrpcSrv.LastResult;
+    QueueTelemetryLocked(Dev, urgent);
+    LeaveCriticalSection(&Dev->TelemetryLock);
+}
+
+static VOID UpdateTftpTelemetry(_Inout_ PUKE_DEV_CTX Dev)
+{
+    UKE_SENSOR_TELEMETRY *diag = &Dev->Telemetry;
+
+    EnterCriticalSection(&Dev->TelemetryLock);
+    diag->RrqCount = Dev->TftpSrv.RrqCount;
+    diag->WrqCount = Dev->TftpSrv.WrqCount;
+    diag->ErrCount = Dev->TftpSrv.ErrCount;
+    diag->BytesSent = Dev->TftpSrv.BytesSent;
+    diag->BytesRecvd = Dev->TftpSrv.BytesRecvd;
+    QueueTelemetryLocked(Dev, FALSE);
+    LeaveCriticalSection(&Dev->TelemetryLock);
+}
+
+static VOID UpdateSscTelemetry(_Inout_ PUKE_DEV_CTX Dev)
+{
+    UKE_SENSOR_TELEMETRY *diag = &Dev->Telemetry;
+    BOOLEAN urgent;
+    UINT32 i;
+
+    EnterCriticalSection(&Dev->TelemetryLock);
+    urgent = diag->SscFound != Dev->SscFound || diag->SscNode != Dev->SscNode ||
+             diag->SscPort != Dev->SscPort || diag->LastError != Dev->LastError;
+    diag->SscFound = Dev->SscFound;
+    diag->SscNode = Dev->SscNode;
+    diag->SscPort = Dev->SscPort;
+    diag->LastError = Dev->LastError;
+    for (i = 0U; i < UKE_SENSOR_COUNT; ++i) {
+        const UKE_SENSOR_CTX *sensor = Dev->Sensors[i];
+        UKE_SENSOR_DIAG *sample = &diag->Sensors[i];
+        if (sensor != NULL) {
+            urgent = urgent || sample->SuidFound != sensor->SuidFound ||
+                memcmp(sample->SscName, sensor->SscName, sizeof(sample->SscName)) != 0;
+            sample->Present = TRUE;
+            sample->SuidFound = sensor->SuidFound;
+            sample->Suid = sensor->Suid;
+            sample->SampleCount = sensor->SampleCount;
+            sample->SampleValueCount = sensor->SampleValueCount;
+            sample->SampleStatus = sensor->SampleStatus;
+            memcpy(sample->SscName, sensor->SscName, sizeof(sample->SscName));
+            memcpy(sample->LastVals, sensor->LastVals, sizeof(sample->LastVals));
+        }
+    }
+    QueueTelemetryLocked(Dev, urgent);
+    LeaveCriticalSection(&Dev->TelemetryLock);
+}
+
+static DWORD WINAPI TelemetryWorkerThread(_In_ LPVOID Param)
+{
+    PUKE_DEV_CTX dev = (PUKE_DEV_CTX)Param;
+    uint64_t nextCheckMs = 0U;
+
+    for (;;) {
+        UKE_SENSOR_TELEMETRY snapshot;
+        BOOLEAN stopping, flush = FALSE;
+        ULONGLONG now;
+
+        EnterCriticalSection(&dev->TelemetryLock);
+        stopping = dev->TelemetryStopping;
+        if (UkeSensorTelemetryDue(&nextCheckMs, GetTickCount64(), dev->TelemetryUrgent || stopping)) {
+            flush = dev->TelemetryDirty;
+            if (flush) {
+                snapshot = dev->Telemetry;
+            }
+            dev->TelemetryDirty = FALSE;
+            dev->TelemetryUrgent = FALSE;
+        }
+        LeaveCriticalSection(&dev->TelemetryLock);
+        if (flush) {
+            FlushTelemetry(dev->Device, &snapshot);
+        }
+        if (stopping) {
+            return 0;
+        }
+        now = GetTickCount64();
+        (void)WaitForSingleObject(dev->TelemetryEvent, now < nextCheckMs ? (DWORD)(nextCheckMs - now) : 0U);
     }
 }
 
@@ -311,6 +467,7 @@ static BOOLEAN LookupSscService(_Inout_ PUKE_DEV_CTX Dev)
         Dev->SscFound = TRUE;
         Dev->SscNode  = rsp.Node;
         Dev->SscPort  = rsp.Port;
+        Dev->LastError = 0U;
         return TRUE;
     }
     return FALSE;
@@ -396,6 +553,7 @@ static VOID HandleSscIndication(_Inout_ PUKE_DEV_CTX Dev, _In_ const UKE_SSC_QMI
 {
     UKE_SSC_EVENT_LIST el;
     UINT32 i, k;
+    BOOLEAN changed = FALSE;
 
     if (!UkeSscDecodeEvents(ind->PbPayload, ind->PbPayloadLen, &el)) {
         return;
@@ -420,6 +578,7 @@ static VOID HandleSscIndication(_Inout_ PUKE_DEV_CTX Dev, _In_ const UKE_SSC_QMI
                         UkeSscPickUnboundSuid(&sl, bound, boundCount, &s->Suid)) {
                         bound[boundCount++] = s->Suid;
                         s->SuidFound = TRUE;
+                        changed = TRUE;
                         if (s->IsOnChange) {
                             UINT8 pb[UKE_SSC_MAX_PB_REQ];
                             UINT32 bytes = UkeSscEncodeAttrReq(s->Suid, pb, sizeof(pb));
@@ -429,7 +588,6 @@ static VOID HandleSscIndication(_Inout_ PUKE_DEV_CTX Dev, _In_ const UKE_SSC_QMI
                         }
                     }
                 }
-                FlushTelemetry(Dev);
             }
         } else if (ev->MsgId == UKE_SSC_PB_MSG_ATTR_EVT && ev->Payload != NULL) {
             UKE_SSC_ATTRS attrs;
@@ -438,9 +596,9 @@ static VOID HandleSscIndication(_Inout_ PUKE_DEV_CTX Dev, _In_ const UKE_SSC_QMI
                     PUKE_SENSOR_CTX s = Dev->Sensors[k];
                     if (s != NULL && s->SuidFound && s->Suid.Low == el.Suid.Low && s->Suid.High == el.Suid.High) {
                         memcpy(s->SscName, attrs.Name, sizeof(s->SscName));
+                        changed = TRUE;
                     }
                 }
-                FlushTelemetry(Dev);
             }
         } else if (ev->MsgId == UKE_SSC_PB_MSG_STD_SENSOR_EVT && ev->Payload != NULL) {
             UKE_SSC_SAMPLE smp;
@@ -450,13 +608,14 @@ static VOID HandleSscIndication(_Inout_ PUKE_DEV_CTX Dev, _In_ const UKE_SSC_QMI
                     if (s != NULL && s->SuidFound &&
                         s->Suid.Low == el.Suid.Low && s->Suid.High == el.Suid.High) {
                         PushSensorSample(s, &smp);
-                        if ((s->SampleCount % 25U) == 1U) {
-                            FlushTelemetry(Dev);
-                        }
+                        changed = TRUE;
                     }
                 }
             }
         }
+    }
+    if (changed) {
+        UpdateSscTelemetry(Dev);
     }
 }
 
@@ -495,9 +654,9 @@ static DWORD WINAPI SscWorkerThread(_In_ LPVOID Param)
 
     while (WaitForSingleObject(dev->StopEvent, 0) != WAIT_OBJECT_0) {
         if (!dev->SscFound) {
-            if (LookupSscService(dev)) {
-                FlushTelemetry(dev);
-            } else {
+            BOOLEAN found = LookupSscService(dev);
+            UpdateSscTelemetry(dev);
+            if (!found) {
                 WaitForSingleObject(dev->StopEvent, 1000);
                 continue;
             }
@@ -767,9 +926,13 @@ static void *TftpOpenWrite(void *UserCtx, const char *Path)
     if (!ResolveTftpPathW(Path, TRUE, winPath, MAX_PATH)) {
         return NULL;
     }
-    EnsureParentDirsW(winPath);
     h = CreateFileW(winPath, GENERIC_WRITE, FILE_SHARE_READ,
                     NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    if (h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PATH_NOT_FOUND) {
+        EnsureParentDirsW(winPath);
+        h = CreateFileW(winPath, GENERIC_WRITE, FILE_SHARE_READ,
+                        NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+    }
     return (h == INVALID_HANDLE_VALUE) ? NULL : (void *)h;
 }
 
@@ -884,7 +1047,7 @@ static DWORD WINAPI TftpWorkerThread(_In_ LPVOID Param)
     ops.WriteSeq   = TftpWriteSeq;
     ops.CloseFile  = TftpCloseFile;
     ops.SendPacket = TftpSendPacket;
-    ops.LogEvent   = TftpLogEvent;
+    ops.LogEvent   = g_DebugFileLogs ? TftpLogEvent : NULL;
     ops.UserCtx    = dev;
     UkeTftpInit(&dev->TftpSrv, UKE_TFTP_LOCAL_QRTR_PORT, &ops);
 
@@ -917,7 +1080,7 @@ static DWORD WINAPI TftpWorkerThread(_In_ LPVOID Param)
                 rxRsp->Length >= 2U) {
                 UkeTftpHandlePacket(&dev->TftpSrv, rxRsp->LocalPort, rxRsp->RemoteNode,
                                     rxRsp->RemotePort, rxRsp->Data, rxRsp->Length);
-                FlushTelemetry(dev);
+                UpdateTftpTelemetry(dev);
             }
         }
     }
@@ -1058,9 +1221,13 @@ static void *FrpcOpenFile(void *UserCtx, const char *Env, const char *Path, cons
     }
     if (isWrite) {
         DWORD disp = (Mode != NULL && Mode[0] == 'a') ? OPEN_ALWAYS : CREATE_ALWAYS;
-        EnsureParentDirsW(winPath);
         h = CreateFileW(winPath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                         NULL, disp, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        if (h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PATH_NOT_FOUND) {
+            EnsureParentDirsW(winPath);
+            h = CreateFileW(winPath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                            NULL, disp, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+        }
         if (h != INVALID_HANDLE_VALUE && Mode != NULL && Mode[0] == 'a') {
             LARGE_INTEGER z = { 0 };
             (void)SetFilePointerEx(h, z, NULL, FILE_END);
@@ -1182,11 +1349,18 @@ static int FrpcMkDir(void *UserCtx, const char *Path)
     WCHAR winPath[MAX_PATH];
     UNREFERENCED_PARAMETER(UserCtx);
     if (!FrpcResolvePathW(NULL, Path, TRUE, winPath, MAX_PATH)) return -1;
-    EnsureParentDirsW(winPath);
-    if (!CreateDirectoryW(winPath, NULL) && GetLastError() != ERROR_ALREADY_EXISTS) {
-        return -1;
+    if (CreateDirectoryW(winPath, NULL)) {
+        return 0;
     }
-    return 0;
+    DWORD error = GetLastError();
+    if (error == ERROR_PATH_NOT_FOUND) {
+        EnsureParentDirsW(winPath);
+        if (CreateDirectoryW(winPath, NULL)) {
+            return 0;
+        }
+        error = GetLastError();
+    }
+    return error == ERROR_ALREADY_EXISTS ? 0 : -1;
 }
 
 static int FrpcStatPath(void *UserCtx, const char *Path, UKE_FRPC_STAT *OutStat)
@@ -1219,8 +1393,16 @@ static int FrpcRenamePath(void *UserCtx, const char *OldPath, const char *NewPat
         !FrpcResolvePathW(NULL, NewPath, TRUE, newWin, MAX_PATH)) {
         return -1;
     }
-    EnsureParentDirsW(newWin);
-    return MoveFileExW(oldWin, newWin, MOVEFILE_REPLACE_EXISTING) ? 0 : -1;
+    if (MoveFileExW(oldWin, newWin, MOVEFILE_REPLACE_EXISTING)) {
+        return 0;
+    }
+    if (GetLastError() == ERROR_PATH_NOT_FOUND) {
+        EnsureParentDirsW(newWin);
+        if (MoveFileExW(oldWin, newWin, MOVEFILE_REPLACE_EXISTING)) {
+            return 0;
+        }
+    }
+    return -1;
 }
 
 static int FrpcRemovePath(void *UserCtx, const char *Path)
@@ -1303,7 +1485,7 @@ static DWORD WINAPI FastRpcWorkerThread(_In_ LPVOID Param)
     fsOps.StatPath   = FrpcStatPath;
     fsOps.RenamePath = FrpcRenamePath;
     fsOps.RemovePath = FrpcRemovePath;
-    fsOps.LogCall    = FrpcLogCall;
+    fsOps.LogCall    = g_DebugFileLogs ? FrpcLogCall : NULL;
     UkeFrpcServerInit(&dev->FrpcSrv, &fsOps);
 
     while (WaitForSingleObject(dev->StopEvent, 0) != WAIT_OBJECT_0) {
@@ -1328,18 +1510,21 @@ static DWORD WINAPI FastRpcWorkerThread(_In_ LPVOID Param)
             areq.TimeoutMs = 5000U;
             RtlZeroMemory(&arsp, sizeof(arsp));
             dev->FastRpcStage = 1U;
+            UpdateFastRpcTelemetry(dev);
             if (!DeviceIoControl(dev->FastRpcAdspHandle, IOCTL_UKE_ADSP_FASTRPC_ATTACH,
                                  &areq, sizeof(areq), &arsp, sizeof(arsp), &br, NULL) ||
                 arsp.DspRetval != 0) {
                 dev->FastRpcSmmuOk  = arsp.SmmuOk;
                 dev->FastRpcLastErr = (arsp.DspRetval != 0) ? (UINT32)arsp.DspRetval : GetLastError();
-                FlushTelemetry(dev);
+                UpdateFastRpcTelemetry(dev);
                 WaitForSingleObject(dev->StopEvent, 1500);
                 continue;
             }
             clientId = arsp.ClientId ? arsp.ClientId : 1U;
             dev->FastRpcSmmuOk = arsp.SmmuOk;
             dev->FastRpcStage  = 2U;
+            dev->FastRpcLastErr = 0U;
+            UpdateFastRpcTelemetry(dev);
 
             /* 1. remotectl_open("adsp_default_listener") */
             {
@@ -1360,7 +1545,7 @@ static DWORD WINAPI FastRpcWorkerThread(_In_ LPVOID Param)
                 memcpy(io->Data + 16U, kDefList, nameLen);
                 if (!FrpcInvokeIoctl(dev->FastRpcAdspHandle, io) || io->DspRetval != 0) {
                     dev->FastRpcLastErr = (io->DspRetval != 0) ? (UINT32)io->DspRetval : GetLastError();
-                    FlushTelemetry(dev);
+                    UpdateFastRpcTelemetry(dev);
                     WaitForSingleObject(dev->StopEvent, 1500);
                     continue;
                 }
@@ -1369,6 +1554,8 @@ static DWORD WINAPI FastRpcWorkerThread(_In_ LPVOID Param)
 
             /* 2. adsp_default_listener_register(defHdl) */
             dev->FastRpcStage = 3U;
+            dev->FastRpcLastErr = 0U;
+            UpdateFastRpcTelemetry(dev);
             RtlZeroMemory(io, sizeof(*io));
             io->ClientId  = clientId;
             io->PdType    = UKE_FASTRPC_PD_SENSORS;
@@ -1377,7 +1564,7 @@ static DWORD WINAPI FastRpcWorkerThread(_In_ LPVOID Param)
             io->TimeoutMs = 5000U;
             if (!FrpcInvokeIoctl(dev->FastRpcAdspHandle, io) || io->DspRetval != 0) {
                 dev->FastRpcLastErr = (io->DspRetval != 0) ? (UINT32)io->DspRetval : GetLastError();
-                FlushTelemetry(dev);
+                UpdateFastRpcTelemetry(dev);
                 WaitForSingleObject(dev->StopEvent, 1500);
                 continue;
             }
@@ -1398,6 +1585,7 @@ static DWORD WINAPI FastRpcWorkerThread(_In_ LPVOID Param)
 
             /* 4. adsp_listener_init2() */
             dev->FastRpcStage = 4U;
+            UpdateFastRpcTelemetry(dev);
             RtlZeroMemory(io, sizeof(*io));
             io->ClientId  = clientId;
             io->PdType    = UKE_FASTRPC_PD_SENSORS;
@@ -1406,7 +1594,7 @@ static DWORD WINAPI FastRpcWorkerThread(_In_ LPVOID Param)
             io->TimeoutMs = 5000U;
             if (!FrpcInvokeIoctl(dev->FastRpcAdspHandle, io) || io->DspRetval != 0) {
                 dev->FastRpcLastErr = (io->DspRetval != 0) ? (UINT32)io->DspRetval : GetLastError();
-                FlushTelemetry(dev);
+                UpdateFastRpcTelemetry(dev);
                 WaitForSingleObject(dev->StopEvent, 1500);
                 continue;
             }
@@ -1417,7 +1605,7 @@ static DWORD WINAPI FastRpcWorkerThread(_In_ LPVOID Param)
             rctx = 0U;
             result = 0xFFFFFFFFU;
             outWireLen = 0U;
-            FlushTelemetry(dev);
+            UpdateFastRpcTelemetry(dev);
         }
 
         /* 5. adsp_listener_next2() reverse-RPC event loop */
@@ -1452,7 +1640,7 @@ static DWORD WINAPI FastRpcWorkerThread(_In_ LPVOID Param)
 
             if (!FrpcInvokeIoctl(dev->FastRpcAdspHandle, io) || io->DspRetval != 0) {
                 dev->FastRpcLastErr = (io->DspRetval != 0) ? (UINT32)io->DspRetval : GetLastError();
-                FlushTelemetry(dev);
+                UpdateFastRpcTelemetry(dev);
                 if (WaitForSingleObject(dev->StopEvent, 500) == WAIT_OBJECT_0) {
                     break;
                 }
@@ -1475,7 +1663,8 @@ static DWORD WINAPI FastRpcWorkerThread(_In_ LPVOID Param)
                                               inWire, nextInLen,
                                               outWire, UKE_FRPC_MAX_WIRE_OUT, &outWireLen);
             rctx = nextRctx;
-            FlushTelemetry(dev);
+            dev->FastRpcLastErr = 0U;
+            UpdateFastRpcTelemetry(dev);
         }
     }
 
@@ -1775,6 +1964,19 @@ static VOID StopWorkerThreads(_In_ PUKE_DEV_CTX dev)
     JoinWorker(&dev->FastRpcThread);
     JoinWorker(&dev->TftpThread);
     JoinWorker(&dev->WorkerThread);
+    if (dev->TelemetryThread != NULL) {
+        EnterCriticalSection(&dev->TelemetryLock);
+        dev->TelemetryStopping = TRUE;
+        LeaveCriticalSection(&dev->TelemetryLock);
+        SetEvent(dev->TelemetryEvent);
+        /* Allow the final snapshot to finish normally, then cancel slow I/O. */
+        (void)WaitForSingleObject(dev->TelemetryThread, 100U);
+        JoinWorker(&dev->TelemetryThread);
+    }
+    if (dev->TelemetryEvent != NULL) {
+        CloseHandle(dev->TelemetryEvent);
+        dev->TelemetryEvent = NULL;
+    }
     if (dev->AdspHandle != INVALID_HANDLE_VALUE && dev->AdspHandle != NULL) {
         CloseHandle(dev->AdspHandle);
         dev->AdspHandle = INVALID_HANDLE_VALUE;
@@ -1812,13 +2014,28 @@ static NTSTATUS EvtDeviceD0Entry(
     }
     dev->StopEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     dev->WakeEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
-    if (dev->StopEvent == NULL || dev->WakeEvent == NULL) {
+    dev->TelemetryEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (dev->StopEvent == NULL || dev->WakeEvent == NULL || dev->TelemetryEvent == NULL) {
         StopWorkerThreads(dev);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     dev->AdspHandle = INVALID_HANDLE_VALUE;
     dev->TftpAdspHandle = INVALID_HANDLE_VALUE;
     dev->FastRpcAdspHandle = INVALID_HANDLE_VALUE;
+    dev->FastRpcAttached = 0U;
+    dev->FastRpcSmmuOk = 0U;
+    dev->FastRpcStage = 0U;
+    dev->FastRpcLastErr = 0U;
+    RtlZeroMemory(&dev->Telemetry, sizeof(dev->Telemetry));
+    dev->TelemetryDirty = FALSE;
+    dev->TelemetryUrgent = FALSE;
+    dev->TelemetryStopping = FALSE;
+    UpdateSscTelemetry(dev);
+    dev->TelemetryThread = CreateThread(NULL, 0, TelemetryWorkerThread, dev, 0, NULL);
+    if (dev->TelemetryThread == NULL) {
+        StopWorkerThreads(dev);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
     dev->TftpThread    = CreateThread(NULL, 0, TftpWorkerThread, dev, 0, NULL);
     dev->FastRpcThread = CreateThread(NULL, 0, FastRpcWorkerThread, dev, 0, NULL);
     dev->WorkerThread  = CreateThread(NULL, 0, SscWorkerThread, dev, 0, NULL);
@@ -1826,7 +2043,6 @@ static NTSTATUS EvtDeviceD0Entry(
         StopWorkerThreads(dev);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
-    FlushTelemetry(dev);
     return STATUS_SUCCESS;
 }
 
@@ -1857,7 +2073,7 @@ static NTSTATUS EvtDeviceReleaseHardware(
 static VOID EvtDeviceCleanup(_In_ WDFOBJECT Obj)
 {
     PUKE_DEV_CTX dev = UkeGetDevCtx((WDFDEVICE)Obj);
-    DeleteCriticalSection(&dev->Lock);
+    DeleteCriticalSection(&dev->TelemetryLock);
 }
 
 static NTSTATUS EvtDriverDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
@@ -1894,7 +2110,7 @@ static NTSTATUS EvtDriverDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INI
     dev = UkeGetDevCtx(device);
     RtlZeroMemory(dev, sizeof(*dev));
     dev->Device = device;
-    InitializeCriticalSection(&dev->Lock);
+    InitializeCriticalSection(&dev->TelemetryLock);
 
     SENSOR_CONTROLLER_CONFIG_INIT(&scCfg);
     scCfg.DriverIsPowerPolicyOwner          = WdfTrue;
@@ -1956,6 +2172,12 @@ DRIVER_INITIALIZE DriverEntry;
 NTSTATUS DriverEntry(_In_ PDRIVER_OBJECT DriverObject, _In_ PUNICODE_STRING RegistryPath)
 {
     WDF_DRIVER_CONFIG cfg;
+    DWORD debugFileLogs = 0U;
+    DWORD bytes = sizeof(debugFileLogs);
+
+    g_DebugFileLogs = RegGetValueW(HKEY_LOCAL_MACHINE, UKE_REG_PARAMS_PATH, L"DebugFileLogs",
+                                  RRF_RT_REG_DWORD, NULL, &debugFileLogs, &bytes) == ERROR_SUCCESS &&
+                      debugFileLogs == 1U;
     WriteRegDword(L"DriverEntryHit", 1U);
     WDF_DRIVER_CONFIG_INIT(&cfg, EvtDriverDeviceAdd);
     return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &cfg, WDF_NO_HANDLE);

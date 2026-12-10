@@ -59,6 +59,7 @@ typedef int64_t  uke_i64;
 #define UKE_BATT_NOMINAL_MV                 3890U
 #define UKE_BATT_DESIGN_CAP_MWH             34427U  /* 8850 mAh * 3.89 V nominal */
 #define UKE_BATT_FULL_CAP_MWH               33590U  /* 8635 mAh * 3.89 V learned */
+#define UKE_BATT_FALLBACK_FULL_MAH          8593U
 #define UKE_BATT_ALERT1_MWH                 1680U   /* ~5% */
 #define UKE_BATT_ALERT2_MWH                 3360U   /* ~10% */
 #define UKE_BATT_CYCLE_COUNT                119U
@@ -147,6 +148,19 @@ typedef struct _UKE_BATT_FILTER_STATE {
     uke_i32 SocStepDirection;
 } UKE_BATT_FILTER_STATE;
 
+typedef struct _UKE_BATT_COULOMB_STATE {
+    uke_u32 SocPpm;
+    uke_u32 FullMah;
+    uke_i64 Remainder;
+    uke_u64 LastSampleMs;
+    uke_u64 LastValidMs;
+    uke_i32 PreviousMa;
+    uke_u32 RestMs;
+    uke_u32 LowVoltageSamples;
+    int Anchored;
+    int HasCurrent;
+} UKE_BATT_COULOMB_STATE;
+
 int UkeBclDecodeVbatMv(uke_u8 digMajor, const uke_u8 rawBytes[2], uke_u32 *outMv);
 int UkeBclDecodeIbatMa(
     uke_u8 digMajor,
@@ -170,6 +184,10 @@ void UkeBattComputeWinStatus(
     uke_i32 *outRateMw
 );
 void UkeBattFilterAnchor(UKE_BATT_FILTER_STATE *state, uke_u32 socPct, uke_u32 powerState);
+void UkeBattCoulombAnchor(UKE_BATT_COULOMB_STATE *state, uke_u32 socCentiPct,
+    uke_u64 nowMs, uke_i32 ibatMa, int currentValid, int canCharge);
+uke_u32 UkeBattCoulombUpdate(UKE_BATT_COULOMB_STATE *state, uke_u32 fullMah, uke_u64 nowMs,
+    uke_u32 vbatMv, uke_i32 ibatMa, int currentValid, int canCharge);
 void UkeBattFilterUpdateElapsed(
     UKE_BATT_FILTER_STATE *state,
     uke_u32 vbatMv,

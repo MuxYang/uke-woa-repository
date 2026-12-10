@@ -69,6 +69,7 @@ extern "C" {
 #define UKE_ADSP_ERR_BOUNDS             7U
 #define UKE_ADSP_ERR_NOT_OPEN           8U
 #define UKE_ADSP_ERR_AGAIN              9U
+#define UKE_ADSP_ERR_LINK_LOST          10U
 
 /* SMP2P constants */
 #define UKE_ADSP_SMP2P_MAGIC            0x504D5324U /* "$SMP" */
@@ -92,6 +93,9 @@ extern "C" {
 #define UKE_ADSP_GLINK_MAX_LOCAL_INT    10U
 #define UKE_ADSP_GLINK_MAX_REMOTE_INT   128U
 #define UKE_ADSP_GLINK_NAME_MAX         32U
+#define UKE_ADSP_GLINK_RX_BATCH         64U
+#define UKE_ADSP_GLINK_INTENT_WAIT_MS   100U
+#define UKE_ADSP_GLINK_INTENT_RETRY_MS  25U
 
 #define UKE_ADSP_GLINK_CMD_VERSION          0U
 #define UKE_ADSP_GLINK_CMD_VERSION_ACK      1U
@@ -162,6 +166,7 @@ typedef struct _UKE_ADSP_PROTO_OPS {
     void (*IpccKick)(void *UserCtx, UINT16 ClientId, UINT16 SignalId);
     void *UserCtx;
     void *ArbSession; /* Kernel-mode PUKE_ARB_CLIENT_SESSION */
+    UINT64 (*NowMs)(void *UserCtx);
 } UKE_ADSP_PROTO_OPS;
 
 typedef struct _UKE_ADSP_ELF_SEG {
@@ -208,12 +213,27 @@ typedef struct _UKE_ADSP_SMP2P_CTX {
     UINT32          LastSlaveVal;
 } UKE_ADSP_SMP2P_CTX;
 
+typedef enum _UKE_ADSP_GLINK_LOCAL_STATE {
+    UKE_ADSP_INTENT_UNPOSTED,
+    UKE_ADSP_INTENT_POSTED,
+    UKE_ADSP_INTENT_RECEIVING,
+    UKE_ADSP_INTENT_DONE,
+    UKE_ADSP_INTENT_DONE_REUSE
+} UKE_ADSP_GLINK_LOCAL_STATE;
+
+typedef enum _UKE_ADSP_GLINK_INTENT_ACK {
+    UKE_ADSP_INTENT_ACK_WAITING,
+    UKE_ADSP_INTENT_ACK_GRANTED,
+    UKE_ADSP_INTENT_ACK_REJECTED
+} UKE_ADSP_GLINK_INTENT_ACK;
+
 typedef struct _UKE_ADSP_GLINK_LOCAL_INTENT {
     UINT32 Liid;
     UINT32 Size;
     UINT8 *Buffer;
     UINT32 ReceivedLen;
     UINT32 Overflowed;
+    UKE_ADSP_GLINK_LOCAL_STATE State;
 } UKE_ADSP_GLINK_LOCAL_INTENT;
 
 typedef struct _UKE_ADSP_GLINK_REMOTE_INTENT {
@@ -235,11 +255,13 @@ typedef struct _UKE_ADSP_GLINK_CH {
     UINT32 LocalOpenSent;
     UINT32 LocalOpenAcked;
     UINT32 RemoteOpen;
-    UINT32 IntentsPosted;
-    UINT32 IntentsPostedCount;
     UINT32 Up;
     UINT32 LocalIntentCount;
     UINT32 IntentReqPending;
+    UINT32 IntentReqSize;
+    UINT32 IntentReqHasCredit;
+    UKE_ADSP_GLINK_INTENT_ACK IntentReqAck;
+    UINT64 IntentReqDeadlineMs;
     UKE_ADSP_GLINK_LOCAL_INTENT  LocalIntents[UKE_ADSP_GLINK_MAX_LOCAL_INT];
     UKE_ADSP_GLINK_REMOTE_INTENT RemoteIntents[UKE_ADSP_GLINK_MAX_REMOTE_INT];
     UKE_ADSP_GLINK_STATE_FN OnState;
@@ -276,6 +298,8 @@ typedef struct _UKE_ADSP_GLINK_CTX {
     UINT32 TxMsgs;
     UINT32 RxMsgs;
     UINT32 InPollRx;
+    UINT32 MoreRxPending;
+    UINT32 Fatal;
     UINT32 UnknownOpenCount;
     UINT32 UnknownCmdCount;
     UINT32 RxOverflowDrops;
@@ -432,6 +456,7 @@ UINT32 UkeAdspGlinkRegisterChannel(
 );
 
 UINT32 UkeAdspGlinkPollRx(UKE_ADSP_GLINK_CTX *glink);
+UINT32 UkeAdspGlinkObserveFatal(UKE_ADSP_GLINK_CTX *glink, UINT32 slaveVal);
 
 UINT32 UkeAdspGlinkTrySend(
     UKE_ADSP_GLINK_CTX *glink,

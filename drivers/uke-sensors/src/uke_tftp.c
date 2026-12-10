@@ -266,7 +266,11 @@ static int SendReadBlock(UKE_TFTP_SERVER *Srv, UKE_TFTP_SESSION *S, uint32_t Blo
 
     WrBe16(pkt + 0U, (uint16_t)UKE_TFTP_OP_DATA);
     WrBe16(pkt + 2U, (uint16_t)(BlockIdx1 & 0xFFFFU));
-    (void)Srv->Ops.SendPacket(Srv->Ops.UserCtx, S->LocalPort, S->RemoteNode, S->RemotePort, pkt, 4U + (uint32_t)got);
+    if (Srv->Ops.SendPacket(Srv->Ops.UserCtx, S->LocalPort, S->RemoteNode, S->RemotePort,
+                            pkt, 4U + (uint32_t)got) != 0) {
+        ++Srv->ErrCount;
+        return -1;
+    }
     Srv->BytesSent += (uint32_t)got;
 
     if ((uint32_t)got < S->BlkSize || (S->RSize > 0U && (BlockIdx1 * S->BlkSize) >= S->RSize)) {

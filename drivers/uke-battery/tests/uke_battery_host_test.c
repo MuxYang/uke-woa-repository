@@ -148,6 +148,81 @@ static void TestTimedFallbackAndGlinkGeneration(void)
           "reopened gauge can publish a fresh continuous SOC");
 }
 
+static void TestWarmBclAfterGlinkStall(void)
+{
+    UKE_PMIC_SOC_CACHE cache = { 0 };
+    UKE_PMIC_BATT_DATA sample = { 0 };
+    UKE_BATT_COULOMB_STATE coulomb = { 0 };
+    UKE_PMIC_PROBE_BACKOFF backoff = { 0 };
+    uke_u64 now = 0U;
+    uke_u32 round, soc = 0U;
+    UKE_SOC_SOURCE source = UKE_SOC_NONE;
+
+    UkePmicAdvanceGlinkGen(&cache);
+    for (round = 1U; round <= 27U; ++round) {
+        now = round * 3000U;
+        source = UkePmicResolveCapacity(&cache, &sample, UKE_PMIC_CAP_RECEIVED, 2300, now, now);
+        UkeBattCoulombAnchor(&coulomb, sample.SocCentiPct, now, 2437, 1, 0);
+    }
+    CHECK(source == UKE_SOC_GLINK_FRESH && cache.CapFreshCount == 27U, "27 gauge polls establish the anchor");
+    CHECK(UkeBattOcvToSocPercent(UkeBattEstimateOcvMv(3637U, 2437)) == 31U,
+          "Pad 7 raw OCV target stays above the 23 percent anchor");
+    for (round = 1U; round <= 42U; ++round) {
+        now += 3000U;
+        source = UkePmicResolveCapacity(&cache, &sample, UKE_PMIC_CAP_TIMEOUT, 0, 0U, now);
+        if (round == 3U) {
+            CHECK(source == UKE_SOC_GLINK_CACHED && sample.SocCentiPct == 2300U, "short grace keeps gauge display");
+        } else if (round == 4U) {
+            CHECK(source == UKE_SOC_NONE, "the fourth miss hands SOC to the BCL estimate");
+        }
+        soc = UkeBattCoulombUpdate(&coulomb, 0U, now, 3637U, 2437, 1, 0);
+    }
+    CHECK(soc == 2200U && source == UKE_SOC_NONE && cache.CapacityMissStreak == 42U,
+          "discharge integrates across the grace period and outages even above the OCV anchor");
+    now += 1000U;
+    soc = UkeBattCoulombUpdate(&coulomb, 8593U, now, 3637U, 2437, 1, 0);
+    CHECK(soc == 2199U, "about one percentage point per 127 seconds at 2437 mA and 8593 mAh");
+    (void)UkeBattCoulombUpdate(&coulomb, 8593U, now, 4000U, -2437, 1, 1);
+    now += 127000U;
+    CHECK(UkeBattCoulombUpdate(&coulomb, 8593U, now, 4000U, -2437, 1, 1) == 2300U,
+          "signed charging reverses discharge without losing fractional charge");
+    CHECK(UkeBattCoulombUpdate(&coulomb, 8593U, now + 60000U, 3800U, 0, 0, 0) == 2300U &&
+          coulomb.LastValidMs == now, "invalid current leaves the estimate and its age intact");
+
+    now += 63000U;
+    CHECK(UkePmicResolveCapacity(&cache, &sample, UKE_PMIC_CAP_RECEIVED, 2173, now, now) == UKE_SOC_GLINK_FRESH &&
+          sample.SocCentiPct == 2173U && cache.CapacityMissStreak == 0U, "first fresh gauge result wins immediately");
+    UkeBattCoulombAnchor(&coulomb, sample.SocCentiPct, now, 2437, 1, 0);
+    CHECK(coulomb.SocPpm == 217300U && coulomb.Remainder == 0, "re-lock replaces the estimate at gauge precision");
+    CHECK(UkeBattCoulombUpdate(&coulomb, 8593U, now + 3600000U, 3637U, 2437, 1, 0) == 2173U,
+          "one resumed sample cannot charge a scheduling gap to the battery");
+
+    UkeBattCoulombAnchor(&coulomb, 2300U, now, 0, 1, 0);
+    CHECK(UkeBattCoulombUpdate(&coulomb, 8593U, now + 60000U, 3700U, 0, 1, 0) == 2300U,
+          "near-rest OCV must dwell before correction");
+    CHECK(UkeBattCoulombUpdate(&coulomb, 8593U, now + 120000U, 3700U, 0, 1, 0) == 2280U,
+          "near-rest downward correction limited to 0.2 points per minute");
+    CHECK(UkeBattCoulombUpdate(&coulomb, 8593U, now + 180000U, 3882U, 0, 1, 0) == 2280U,
+          "unplugged rebound cannot raise SOC");
+    (void)UkeBattCoulombUpdate(&coulomb, 8593U, now + 183000U, 3190U, 1000, 1, 0);
+    CHECK(UkeBattCoulombUpdate(&coulomb, 8593U, now + 186000U, 3190U, 1000, 1, 0) == 500U,
+          "confirmed low voltage limits capacity to the critical threshold");
+    UkeBattCoulombAnchor(&coulomb, 0U, now, 0, 1, 0);
+    CHECK(UkeBattCoulombUpdate(&coulomb, 8593U, now + 120000U, 3882U, -100, 1, 0) == 0U,
+          "unplugged negative current and voltage rebound cannot undo confirmed zero");
+    CHECK(UkeBattCoulombUpdate(&coulomb, 8593U, now + 123000U, 3882U, -2147483647, 1, 1) == 0U &&
+          !coulomb.HasCurrent, "out-of-range current cannot move the integrator");
+
+    UkePmicDelayNextProbe(&backoff, now);
+    CHECK(backoff.ProbeAfterMs == now + 500U, "transport failure starts with a short probe delay");
+    for (round = 0U; round < 8U; ++round) {
+        now = backoff.ProbeAfterMs;
+        UkePmicDelayNextProbe(&backoff, now);
+    }
+    CHECK(backoff.DelayMs == 8000U && backoff.ProbeAfterMs == now + 8000U,
+          "repeated fatal status probes stay bounded");
+}
+
 static void TestSharedChannelDispatch(void)
 {
     uke_u8 pan[32] = { 0 }, ucsi[16] = { 0 }, notify[16] = { 0 }, control[16] = { 0 };
@@ -728,6 +803,7 @@ int main(void)
 
     TestCapacityFreshness();
     TestTimedFallbackAndGlinkGeneration();
+    TestWarmBclAfterGlinkStall();
     TestSharedChannelDispatch();
     TestCapacityTagAndNotify();
     TestOneShotPollDelay();

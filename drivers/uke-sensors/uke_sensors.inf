@@ -11,7 +11,7 @@ Class       = Sensor
 ClassGuid   = {5175D334-C371-4806-B3BA-71FD53C9258D}
 Provider    = %ManufacturerName%
 CatalogFile = uke_sensors.cat
-DriverVer   = 12/06/2026,1.0.0.21
+DriverVer   = 12/09/2026,1.0.0.22
 PnpLockdown = 1
 
 [DestinationDirs]
@@ -24,9 +24,9 @@ DefaultDestDir = 13
 uke_sensors.dll = 1,,
 
 [Manufacturer]
-%ManufacturerName% = Standard,NTARM64.10.0...16299
+%ManufacturerName% = Standard,NTARM64.10.0...17134
 
-[Standard.NTARM64.10.0...16299]
+[Standard.NTARM64.10.0...17134]
 %DeviceDesc% = UkeSensors_Inst, ROOT\UKESENSORS0
 %DeviceDesc% = UkeSensors_Inst, ACPI\UKES0005
 

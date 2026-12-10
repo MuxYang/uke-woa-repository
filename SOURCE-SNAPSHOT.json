@@ -1,8 +1,8 @@
 {
-  "generated_at": "2026-12-09T03:01:48",
+  "generated_at": "2026-12-10T20:17:30",
   "woa_root": "redacted-local-workspace",
   "repo_root": "redacted-local-workspace",
-  "file_count": 411,
+  "file_count": 412,
   "files": [
     {
       "path": ".gitattributes",
@@ -48,71 +48,6 @@
       "path": "CONTRIBUTING.md",
       "size": 1307,
       "sha256": "a7da26eba936672664aed442600e2415ed20d1511b0bc02052b973628ddeea23"
-    },
-    {
-      "path": "LICENSE",
-      "size": 1088,
-      "sha256": "d1f13dedc341618c07fd0d756fa6095eaa1b9a78182d857c68e837280ba3f22c"
-    },
-    {
-      "path": "LICENSES/Apache-2.0.txt",
-      "size": 11359,
-      "sha256": "8c6db340475136df3c1201d458fa5755698eace76e510471ecc9d857d6083dac"
-    },
-    {
-      "path": "LICENSES/BSD-2-Clause-Patent.txt",
-      "size": 2569,
-      "sha256": "10500282524f6f9e8c656779f3af9975875ad886181a1f9e7ff0034bcb2f70f5"
-    },
-    {
-      "path": "LICENSES/GPL-2.0.txt",
-      "size": 17984,
-      "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
-    },
-    {
-      "path": "LICENSES/GPL-3.0.txt",
-      "size": 35148,
-      "sha256": "0ae0485a5bd37a63e63603596417e4eb0e653334fa6c7f932ca3a0e85d4af227"
-    },
-    {
-      "path": "LICENSES/MIT.txt",
-      "size": 1088,
-      "sha256": "d1f13dedc341618c07fd0d756fa6095eaa1b9a78182d857c68e837280ba3f22c"
-    },
-    {
-      "path": "LICENSES/MS-PL.txt",
-      "size": 2665,
-      "sha256": "07639618c7b94ab9953cc61715f6325877e1854dca611ed9b1bd54497cf5e93a"
-    },
-    {
-      "path": "README.md",
-      "size": 14209,
-      "sha256": "77de423b305831dd6d227b0610dff06eb85b134eb9a1337b4357714dd3f9ec67"
-    },
-    {
-      "path": "README.zh-CN.md",
-      "size": 14240,
-      "sha256": "b3cd024b0524ad60b17d51e1fc078d764f4a517d90b9f49ae96f3ff1a5c10088"
-    },
-    {
-      "path": "REUSE.toml",
-      "size": 1032,
-      "sha256": "891c9a67632a8e81368b615dc63363bcbd561dbe3eb53a869416526647784a15"
-    },
-    {
-      "path": "SECURITY.md",
-      "size": 816,
-      "sha256": "de26171d49a0058e914e1284d9b82c73059e5769b89be8ff809da0a4f214ab39"
-    },
-    {
-      "path": "THIRD_PARTY_NOTICES.md",
-      "size": 11817,
-      "sha256": "8721d0bf41295f990fa20d82f20a229b6c5b430df0b2091e04409938cccdb9cd"
-    },
-    {
-      "path": "THIRD_PARTY_NOTICES.zh-CN.md",
-      "size": 11554,
-      "sha256": "048a4c9f5adf9dd9b22b6fdd163c0c4e9a03868ea31ca1a328e65422d0813cd5"
     },
     {
       "path": "docs/architecture.md",
@@ -196,8 +131,8 @@
     },
     {
       "path": "drivers/common/include/uke/ipcc_lpass.h",
-      "size": 1286,
-      "sha256": "6ce68b014e425455cfcb887341889a374796d5bf5c8d8331a0ef68a77aab4179"
+      "size": 1288,
+      "sha256": "3352cc5864d179e1947df20c0ef16dd101c51e578705210b035031e0e395fe73"
     },
     {
       "path": "drivers/common/include/uke/sm7675_hw_db.h",
@@ -325,19 +260,19 @@
       "sha256": "a68655c579351a958c230256b1b4d4857a1cfa36e7a577039a44bc5243a1c78e"
     },
     {
-      "path": "drivers/uke-adsp/README.md",
-      "size": 974,
-      "sha256": "1df183b1ad5ec6d47befa9fef86d1a5c3c06bbc391789ff18396807ce3c6e851"
-    },
-    {
       "path": "drivers/uke-adsp/build.py",
       "size": 8274,
       "sha256": "547d8dd1d62e7d2a804fd16bc440f2c842a5b64884723061916e8b887244a7f5"
     },
     {
+      "path": "drivers/uke-adsp/README.md",
+      "size": 974,
+      "sha256": "1df183b1ad5ec6d47befa9fef86d1a5c3c06bbc391789ff18396807ce3c6e851"
+    },
+    {
       "path": "drivers/uke-adsp/src/uke_adsp.c",
-      "size": 105921,
-      "sha256": "83d444a95b73b2d0cff1e4fe4be99ae2ad7f9ab18a6ea5eb1edbb2180e838d2b"
+      "size": 107684,
+      "sha256": "5631deee34ca77a5579a746ca0815851e70e3adc443cce56a9df73ab1f7136e6"
     },
     {
       "path": "drivers/uke-adsp/src/uke_adsp_fastrpc.c",
@@ -356,13 +291,13 @@
     },
     {
       "path": "drivers/uke-adsp/src/uke_adsp_proto.c",
-      "size": 77925,
-      "sha256": "dd6c8f4a37ff8ecb9a46df580ba07980284f248c45f6c6c2e4d1ae3b52d8b046"
+      "size": 82595,
+      "sha256": "e79254f55c96494130058114b8d83794ffae920648bff672f287d771eb6e88f8"
     },
     {
       "path": "drivers/uke-adsp/src/uke_adsp_proto.h",
-      "size": 15218,
-      "sha256": "b80f64274400f207e755e75770da30e31c40ddf1b5851a9389c6cd723c3523e7"
+      "size": 16057,
+      "sha256": "44f379eed2ea4cd8a10ce84dd60cdc760356dfccac5312140bf2110314a70373"
     },
     {
       "path": "drivers/uke-adsp/src/uke_adsp_recovery.c",
@@ -376,23 +311,23 @@
     },
     {
       "path": "drivers/uke-adsp/tests/uke_adsp_host_test.c",
-      "size": 36707,
-      "sha256": "d84ff9f5bec04bcbe0594a1fb7104f8e8ea9d7592ed61b4fa9d77a1c2ea6c478"
+      "size": 44756,
+      "sha256": "e3a88973ada02355cac6fe02813bb238a523790b91642dd8c91c8655bbf03a01"
     },
     {
       "path": "drivers/uke-adsp/uke_adsp.inf",
       "size": 1326,
-      "sha256": "5fb51059f7f22528619f754d98d962c4f95c98fa0b152a84f40cf780d1e780ca"
-    },
-    {
-      "path": "drivers/uke-audio/README.md",
-      "size": 1243,
-      "sha256": "c67ccc93d0e031408e1efe3a616e58606ac011138cec2b859a3a631caa52abef"
+      "sha256": "531f54f27b453c567b828eed3f84d565f1a36769af8fb2934d3cfd0d416bd907"
     },
     {
       "path": "drivers/uke-audio/build.py",
       "size": 7813,
       "sha256": "bec5654a6ee9a6650aeb0f08e6f129d77d4c2abde2dbb2dec871b017bed0b62f"
+    },
+    {
+      "path": "drivers/uke-audio/README.md",
+      "size": 1243,
+      "sha256": "c67ccc93d0e031408e1efe3a616e58606ac011138cec2b859a3a631caa52abef"
     },
     {
       "path": "drivers/uke-audio/src/uke_audio_ar_proto.c",
@@ -440,14 +375,14 @@
       "sha256": "cb898b58557849926ff1c798fc6d72b3aee9c8e608b581498cae52a58fd2210a"
     },
     {
-      "path": "drivers/uke-backlight/README.md",
-      "size": 1134,
-      "sha256": "1a0eaf106dce8aefbccca285c58f6783df6ab8b5a8d79fddce1973d9f579bf04"
-    },
-    {
       "path": "drivers/uke-backlight/build.py",
       "size": 7520,
       "sha256": "c9d37686e185687c21bac87b4d1ef9f642747ad7fe60c4c362ae26535761263a"
+    },
+    {
+      "path": "drivers/uke-backlight/README.md",
+      "size": 1134,
+      "sha256": "1a0eaf106dce8aefbccca285c58f6783df6ab8b5a8d79fddce1973d9f579bf04"
     },
     {
       "path": "drivers/uke-backlight/src/ktz8866_proto.c",
@@ -475,59 +410,59 @@
       "sha256": "6f9c411d8bcd1bf77d9999a9bb504aed9ba1b7ae19a913a15e8932e62b7479fc"
     },
     {
-      "path": "drivers/uke-battery/README.md",
-      "size": 975,
-      "sha256": "caf64b5843ae6a38481b1c5665e0a5b6843c73783f6ca309439f2570cbfc15a5"
-    },
-    {
       "path": "drivers/uke-battery/build.py",
       "size": 10153,
       "sha256": "4d2c508ba1b87476c926016656bc55e26fec0c8543dfc2b296c7f2b5080a10bc"
     },
     {
+      "path": "drivers/uke-battery/README.md",
+      "size": 975,
+      "sha256": "caf64b5843ae6a38481b1c5665e0a5b6843c73783f6ca309439f2570cbfc15a5"
+    },
+    {
       "path": "drivers/uke-battery/src/uke_batt_glink.c",
-      "size": 32701,
-      "sha256": "87de9d38e1addae36531beb627cb9989eb5ba2a57214e0f6969bfd6fad906c0a"
+      "size": 32983,
+      "sha256": "a612e2cb0d12c274a02c901e756b8c00b15e83a605265583441204533858b60f"
     },
     {
       "path": "drivers/uke-battery/src/uke_batt_glink.h",
-      "size": 19432,
-      "sha256": "3cb68ea46630a69cee1bd1fb8fb450d0e58a4a28ebd7f50d79f1507ae25df993"
+      "size": 19624,
+      "sha256": "775283055dc376bac8c12007971afef58e5ca0571aca7e456202e572d6262c67"
     },
     {
       "path": "drivers/uke-battery/src/uke_battery.c",
-      "size": 107329,
-      "sha256": "37c63d142d35689a31d70b5ab9aeceaaed6f7326b14b17a80d0024a2a16dcd26"
+      "size": 112091,
+      "sha256": "40613d36e639361fbe52e582121cbcda914f056535aa388adacfb7dffa340296"
     },
     {
       "path": "drivers/uke-battery/src/uke_battery_hw.c",
-      "size": 15703,
-      "sha256": "0ca6a043d0ba682691f9d9a4eb53a001f110948875288c6ffd5026e87dd44305"
+      "size": 19368,
+      "sha256": "daaffe8786529841a226f7432768e9d97041381bf12288f560f7bf3bde581a80"
     },
     {
       "path": "drivers/uke-battery/src/uke_battery_hw.h",
-      "size": 7315,
-      "sha256": "13330a60a19d33ddab89e325b4a5697f7c73501abfb51113c54a83e56f1f316b"
+      "size": 7970,
+      "sha256": "c4c792c5a8c20d832638aeafa55da67dc40798a9ca69333f3908848753d9d073"
     },
     {
       "path": "drivers/uke-battery/tests/uke_battery_host_test.c",
-      "size": 46559,
-      "sha256": "3ce05115a21ebec1a7be30a1bf8add90f24711d77b0b03e89a1785e8e9a68fc2"
+      "size": 50975,
+      "sha256": "afca7f711f606d308950096eb66bdd1a314edca6b616fffd76dfbcf56e256756"
     },
     {
       "path": "drivers/uke-battery/uke_battery.inf",
       "size": 1354,
-      "sha256": "230814a9738c489fbca24a252fd5dc329449e3187a5fac05bf02ee6c6ddc0ba6"
-    },
-    {
-      "path": "drivers/uke-bt/README.md",
-      "size": 1304,
-      "sha256": "c5fdab661c35b3bb5e518cf5bb8ae83656125949d339b860e9fd9c2cb038ee98"
+      "sha256": "c13962518697f3c74f495ca3699f7fed72a4c7909c6136e7b8b8706d433de21b"
     },
     {
       "path": "drivers/uke-bt/build.py",
       "size": 8178,
       "sha256": "6570d029e69163e40bd93f1973ca99c37058a096b8a2bc8d7f022143696117ce"
+    },
+    {
+      "path": "drivers/uke-bt/README.md",
+      "size": 1304,
+      "sha256": "c5fdab661c35b3bb5e518cf5bb8ae83656125949d339b860e9fd9c2cb038ee98"
     },
     {
       "path": "drivers/uke-bt/src/uke_bt.c",
@@ -555,24 +490,14 @@
       "sha256": "625f042a9a8cc42e9de7f9d83748b216eb3e041a827cd1ab1bfd00d25d16e2d0"
     },
     {
-      "path": "drivers/uke-camera/README.md",
-      "size": 1580,
-      "sha256": "d69f7a5111fd5cce8891a92cacbab83c381912adb0837947496b3814e12cd4b1"
-    },
-    {
       "path": "drivers/uke-camera/build.py",
       "size": 7761,
       "sha256": "7f2fbf5be0048f32e913e414bbfb478440eae9e6c4796c577fc1a8e184366269"
     },
     {
-      "path": "drivers/uke-camera/src/UkeCameraMfProbe.c",
-      "size": 12975,
-      "sha256": "de4a420e5401767e84186a935bd1ab5dc2a3dfbbb916d03062cf09a12ac40002"
-    },
-    {
-      "path": "drivers/uke-camera/src/UkeCameraProbe.c",
-      "size": 11905,
-      "sha256": "05f6bc51496d841c3c83f18c80954b60341acf2233d0ecf20af26c0e1787f8a0"
+      "path": "drivers/uke-camera/README.md",
+      "size": 1580,
+      "sha256": "d69f7a5111fd5cce8891a92cacbab83c381912adb0837947496b3814e12cd4b1"
     },
     {
       "path": "drivers/uke-camera/src/uke_camera_abi.h",
@@ -620,6 +545,16 @@
       "sha256": "8103d9fcbc673e10320abaf463da514db6fa1da711f5be170ba51016617416c9"
     },
     {
+      "path": "drivers/uke-camera/src/UkeCameraMfProbe.c",
+      "size": 12975,
+      "sha256": "de4a420e5401767e84186a935bd1ab5dc2a3dfbbb916d03062cf09a12ac40002"
+    },
+    {
+      "path": "drivers/uke-camera/src/UkeCameraProbe.c",
+      "size": 11905,
+      "sha256": "05f6bc51496d841c3c83f18c80954b60341acf2233d0ecf20af26c0e1787f8a0"
+    },
+    {
       "path": "drivers/uke-camera/tests/uke_camera_host_test.c",
       "size": 78498,
       "sha256": "fd3a687d8419f876adc73f73d2554e0f12deb90f373d011a3312ff55468c5651"
@@ -630,14 +565,14 @@
       "sha256": "ba6f105d34191d7b6e58ff93ddbdb51f2e49f5e1425518a8ed39b101c74503cc"
     },
     {
-      "path": "drivers/uke-gpio/README.md",
-      "size": 760,
-      "sha256": "bf5da3e40cbde0a018387c433bd6810506be06c740e667c9167954780d851414"
-    },
-    {
       "path": "drivers/uke-gpio/build.py",
       "size": 5285,
       "sha256": "cbb7fc90e6bfd271495325f67651dc67249f343c563f3cd74f275ded88f19f1b"
+    },
+    {
+      "path": "drivers/uke-gpio/README.md",
+      "size": 760,
+      "sha256": "bf5da3e40cbde0a018387c433bd6810506be06c740e667c9167954780d851414"
     },
     {
       "path": "drivers/uke-gpio/src/uke_gpio.c",
@@ -665,14 +600,14 @@
       "sha256": "44ea26091890dc614de1e06f1253a036bc06c3fd1a4839998910c511ba15a484"
     },
     {
-      "path": "drivers/uke-gpu/README.md",
-      "size": 3920,
-      "sha256": "30278e0f2cbccdaab307baea13bc7207cf695e0b82cfe628fb6dcf4705b70c97"
-    },
-    {
       "path": "drivers/uke-gpu/build.py",
       "size": 7682,
       "sha256": "c875053722e0981c694c8f51db162614a06ac979350febae96c19ad061d07c8d"
+    },
+    {
+      "path": "drivers/uke-gpu/README.md",
+      "size": 3920,
+      "sha256": "30278e0f2cbccdaab307baea13bc7207cf695e0b82cfe628fb6dcf4705b70c97"
     },
     {
       "path": "drivers/uke-gpu/src/b9_5/b9_5_core.c",
@@ -950,14 +885,14 @@
       "sha256": "852976efd037ff474f3773de3d50cbda7d68552b7e6b5858f111a3e6f897ce5e"
     },
     {
-      "path": "drivers/uke-hall/README.md",
-      "size": 1254,
-      "sha256": "6cf5541cdc02e3e419b5c694aa16d9406f96925325b8214a4cc6913a76a4c0f6"
-    },
-    {
       "path": "drivers/uke-hall/build.py",
       "size": 8088,
       "sha256": "298fb760c2c1d4afa6e94b9e9a468fe683f55485e1341f0d4e5755beae27dbe9"
+    },
+    {
+      "path": "drivers/uke-hall/README.md",
+      "size": 1254,
+      "sha256": "6cf5541cdc02e3e419b5c694aa16d9406f96925325b8214a4cc6913a76a4c0f6"
     },
     {
       "path": "drivers/uke-hall/src/uke_hall.c",
@@ -985,14 +920,14 @@
       "sha256": "4a3851a64f15856cac2d277b719fc8af93e8f9d4ac224342b12c3ee34867fa7b"
     },
     {
-      "path": "drivers/uke-ir/README.md",
-      "size": 765,
-      "sha256": "013f5d678ffe86f89bbafc1ed3169893325df0d601e5da0c297fb871eccf1e2b"
-    },
-    {
       "path": "drivers/uke-ir/build.py",
       "size": 5242,
       "sha256": "4246331f8536f9d5245aadfd004c5317dbfd2efb435dde72c8829b71b87755ff"
+    },
+    {
+      "path": "drivers/uke-ir/README.md",
+      "size": 765,
+      "sha256": "013f5d678ffe86f89bbafc1ed3169893325df0d601e5da0c297fb871eccf1e2b"
     },
     {
       "path": "drivers/uke-ir/src/uke_ir.c",
@@ -1020,14 +955,14 @@
       "sha256": "8456ad1320a7d633e9370a425d6d0544edc22f1d87b404016bc450b4a8fcbbf7"
     },
     {
-      "path": "drivers/uke-kbd/README.md",
-      "size": 1466,
-      "sha256": "80e4e22ff91a06932cc3247ec31da8e285356390d6d8f2af5d669dcc5cbeb1ff"
-    },
-    {
       "path": "drivers/uke-kbd/build.py",
       "size": 7482,
       "sha256": "a72fe194c4b10dd90388bf529544fcd92294d8948fdca707b12a70a69fcab95b"
+    },
+    {
+      "path": "drivers/uke-kbd/README.md",
+      "size": 1466,
+      "sha256": "80e4e22ff91a06932cc3247ec31da8e285356390d6d8f2af5d669dcc5cbeb1ff"
     },
     {
       "path": "drivers/uke-kbd/src/uke_kbd.c",
@@ -1055,16 +990,6 @@
       "sha256": "17610cd304f0a8af4ebb5040e28ddb57ee288bfc390ed6abaaf26a423e0486d2"
     },
     {
-      "path": "drivers/uke-pen/Install-UkePenPro.ps1",
-      "size": 6238,
-      "sha256": "2463a3a8f64d594b655c741978c7eb37e7f00909af141646e5777fb11581f235"
-    },
-    {
-      "path": "drivers/uke-pen/README.md",
-      "size": 3972,
-      "sha256": "f19a027bb4b20a38e9cb0af2348df43d6b2cb95732e6957ca6d0b61d783e0f64"
-    },
-    {
       "path": "drivers/uke-pen/autopair/package/AppxManifest.xml",
       "size": 2210,
       "sha256": "0aeca100f0bee62fe3f360049bee4e7d54dae6994956f3956f49a7f3e2ff6918"
@@ -1090,16 +1015,6 @@
       "sha256": "76e11b604266061eaae7a538297e4b4f580708599ec542c3e1dce340b35422b4"
     },
     {
-      "path": "drivers/uke-pen/bridge/UkePanelCapture.c",
-      "size": 6376,
-      "sha256": "5f616a8de3546a36cf3554eaafe9b316ee790a3b215e552d74d188357b2ce57b"
-    },
-    {
-      "path": "drivers/uke-pen/bridge/UkePenBridge.c",
-      "size": 51588,
-      "sha256": "152a7b7635723100dba31ac53b02d5b2f84a7baa8a95ed8acb51a58edc79b5ae"
-    },
-    {
       "path": "drivers/uke-pen/bridge/build_bridge.py",
       "size": 7360,
       "sha256": "f4750ed50f14e914688fc927ad16d1b52b3579b1338e9b76dbd75e323f3b2644"
@@ -1118,6 +1033,16 @@
       "path": "drivers/uke-pen/bridge/uke_bridge_reader_test.c",
       "size": 4125,
       "sha256": "98e96f75486de918e2000b4575fc9db205093ce25dd8df93db75e45f05ceabba"
+    },
+    {
+      "path": "drivers/uke-pen/bridge/UkePanelCapture.c",
+      "size": 6376,
+      "sha256": "5f616a8de3546a36cf3554eaafe9b316ee790a3b215e552d74d188357b2ce57b"
+    },
+    {
+      "path": "drivers/uke-pen/bridge/UkePenBridge.c",
+      "size": 51588,
+      "sha256": "152a7b7635723100dba31ac53b02d5b2f84a7baa8a95ed8acb51a58edc79b5ae"
     },
     {
       "path": "drivers/uke-pen/build.py",
@@ -1145,9 +1070,9 @@
       "sha256": "611005280b36c8d0b65d8910c58656dba5a95567386998a622d49107dd2f8c6a"
     },
     {
-      "path": "drivers/uke-pen/pro-radio/UkePenProRadio.cpp",
-      "size": 57757,
-      "sha256": "2cee8da0293eb73302f04cbe83ef252e5feadbfac47be97c250c7f86619c3ee8"
+      "path": "drivers/uke-pen/Install-UkePenPro.ps1",
+      "size": 6238,
+      "sha256": "2463a3a8f64d594b655c741978c7eb37e7f00909af141646e5777fb11581f235"
     },
     {
       "path": "drivers/uke-pen/pro-radio/tests/uke_pen_radio_test.cpp",
@@ -1158,6 +1083,16 @@
       "path": "drivers/uke-pen/pro-radio/uke_pen_radio_proto.h",
       "size": 754,
       "sha256": "0c88831161133681515a17e13fca1c20cbacba61ef4dd0afa2e5175fb5766fd7"
+    },
+    {
+      "path": "drivers/uke-pen/pro-radio/UkePenProRadio.cpp",
+      "size": 57757,
+      "sha256": "2cee8da0293eb73302f04cbe83ef252e5feadbfac47be97c250c7f86619c3ee8"
+    },
+    {
+      "path": "drivers/uke-pen/README.md",
+      "size": 3972,
+      "sha256": "f19a027bb4b20a38e9cb0af2348df43d6b2cb95732e6957ca6d0b61d783e0f64"
     },
     {
       "path": "drivers/uke-pen/src/uke_pen.c",
@@ -1210,14 +1145,14 @@
       "sha256": "fa8ec085879af135f4a69ceed0f23f90fc9f4d8bba92544e363cb7a64a774995"
     },
     {
-      "path": "drivers/uke-pmic-rtc/README.md",
-      "size": 748,
-      "sha256": "e5409f3d759d061f8cbd1fc60cbe8dbdc8fb60874e2b6d1727fde76ae14ac911"
-    },
-    {
       "path": "drivers/uke-pmic-rtc/build.py",
       "size": 9764,
       "sha256": "214fd06f373f4e16144b330ec290cba2e58f11d122db60522256ae8cbb3652a6"
+    },
+    {
+      "path": "drivers/uke-pmic-rtc/README.md",
+      "size": 748,
+      "sha256": "e5409f3d759d061f8cbd1fc60cbe8dbdc8fb60874e2b6d1727fde76ae14ac911"
     },
     {
       "path": "drivers/uke-pmic-rtc/src/uke_pmic_rtc.c",
@@ -1245,6 +1180,11 @@
       "sha256": "81309f911f4752f2b2972ad88dd5c933b6acd04dc6b0319f2f1f0677e5f74856"
     },
     {
+      "path": "drivers/uke-ppm-pep/build.py",
+      "size": 5972,
+      "sha256": "5c5f7378ce2b3921bb2eda753a1c63e815def716c7f5dcd38bb7b9282377efbf"
+    },
+    {
       "path": "drivers/uke-ppm-pep/Install-UkePpmPep.ps1",
       "size": 6705,
       "sha256": "9937a05d6f752c41518206387cc0c72c6a4ea58c79b55dee506122df5919c6cc"
@@ -1253,11 +1193,6 @@
       "path": "drivers/uke-ppm-pep/README.md",
       "size": 1987,
       "sha256": "e2d10a8c81b639763396efe55d44f1c68c144f912165b2ba5eb4dd75de78ad72"
-    },
-    {
-      "path": "drivers/uke-ppm-pep/build.py",
-      "size": 5972,
-      "sha256": "5c5f7378ce2b3921bb2eda753a1c63e815def716c7f5dcd38bb7b9282377efbf"
     },
     {
       "path": "drivers/uke-ppm-pep/src/uke_epss_hw.c",
@@ -1285,11 +1220,6 @@
       "sha256": "16c22ea1ddeebc7ec73512a664eab1f469ecb90dcb0b23c8dc71e57dcc4ef4ef"
     },
     {
-      "path": "drivers/uke-qtee/README.md",
-      "size": 1804,
-      "sha256": "e0b5a08049d5f81c1f78d5027ad8c94aab25103b1039c84362cd37163e5f7d8c"
-    },
-    {
       "path": "drivers/uke-qtee/build.py",
       "size": 6433,
       "sha256": "abcde9cc0d318c414727997412eabd2cf81af01b6bb4e3f371aaef990e74905e"
@@ -1298,6 +1228,11 @@
       "path": "drivers/uke-qtee/inf/uke_qtee.inf",
       "size": 1644,
       "sha256": "3347876902bc5e4bd15a5c10f7b256e60cebaa9efe7dbd2d51c28f4f7cc7d00a"
+    },
+    {
+      "path": "drivers/uke-qtee/README.md",
+      "size": 1804,
+      "sha256": "e0b5a08049d5f81c1f78d5027ad8c94aab25103b1039c84362cd37163e5f7d8c"
     },
     {
       "path": "drivers/uke-qtee/src/uke_qtee.c",
@@ -1320,14 +1255,14 @@
       "sha256": "7f10d6aafd1416a661c020e7f683e2b5b7cb1cbb6a0a9167e98a34eb5dc6aaa1"
     },
     {
-      "path": "drivers/uke-qup-i2c/README.md",
-      "size": 843,
-      "sha256": "531aa63bef106d9da5b57f724ce6eba103f8a6ddd8afe48bbf6730bcde714ddd"
-    },
-    {
       "path": "drivers/uke-qup-i2c/build.py",
       "size": 8310,
       "sha256": "bf80577ab58d14fc043d5d8aedb287b0063f4a690aca9318cde0bc29840b0afc"
+    },
+    {
+      "path": "drivers/uke-qup-i2c/README.md",
+      "size": 843,
+      "sha256": "531aa63bef106d9da5b57f724ce6eba103f8a6ddd8afe48bbf6730bcde714ddd"
     },
     {
       "path": "drivers/uke-qup-i2c/src/uke_qup_i2c.c",
@@ -1355,14 +1290,14 @@
       "sha256": "96570633aa279e244fea22ec2c99425a55ff6e765121575419cf0ab671858983"
     },
     {
-      "path": "drivers/uke-qup-spi/README.md",
-      "size": 889,
-      "sha256": "6c81f6fc21e2637dc0e12502b8323b3ca626461b20596a6ff1b5cf409ecd15bb"
-    },
-    {
       "path": "drivers/uke-qup-spi/build.py",
       "size": 8424,
       "sha256": "db0cbb0e9be82cea8cc315d4fa3e319651bdd42b1e54c540dcb94488f1f944cf"
+    },
+    {
+      "path": "drivers/uke-qup-spi/README.md",
+      "size": 889,
+      "sha256": "6c81f6fc21e2637dc0e12502b8323b3ca626461b20596a6ff1b5cf409ecd15bb"
     },
     {
       "path": "drivers/uke-qup-spi/src/uke_qup_spi.c",
@@ -1390,14 +1325,14 @@
       "sha256": "5749daef389d27e99e51222ec362c842bce7d7d6e72e64fd8b85fa6576c9f7e6"
     },
     {
-      "path": "drivers/uke-qup-uart/README.md",
-      "size": 741,
-      "sha256": "a735a32acfb75dc2e1cf2eec34e3bdf65a49d1814b9c3d6d08172226eb4cda4e"
-    },
-    {
       "path": "drivers/uke-qup-uart/build.py",
       "size": 8033,
       "sha256": "5bb7761bd6e3e86f1ea0d86bc13451df20ad32ac392f84f82730329080d49208"
+    },
+    {
+      "path": "drivers/uke-qup-uart/README.md",
+      "size": 741,
+      "sha256": "a735a32acfb75dc2e1cf2eec34e3bdf65a49d1814b9c3d6d08172226eb4cda4e"
     },
     {
       "path": "drivers/uke-qup-uart/src/uke_qup_uart.c",
@@ -1425,14 +1360,14 @@
       "sha256": "3d0890c732af05a103fa40c7bca1521a2d235e91c8f2326c0c3a18ff94092f78"
     },
     {
-      "path": "drivers/uke-sensors/README.md",
-      "size": 962,
-      "sha256": "6f9be2fec8686f913f4279e152daeb0b5955747fa1013f739526c34fa22756a3"
-    },
-    {
       "path": "drivers/uke-sensors/build.py",
       "size": 5985,
       "sha256": "114f5cfd83fc2f86272dc2f59832c23eff2151b999bca89a291864476f0260c2"
+    },
+    {
+      "path": "drivers/uke-sensors/README.md",
+      "size": 962,
+      "sha256": "6f9be2fec8686f913f4279e152daeb0b5955747fa1013f739526c34fa22756a3"
     },
     {
       "path": "drivers/uke-sensors/src/uke_fastrpc.c",
@@ -1446,8 +1381,13 @@
     },
     {
       "path": "drivers/uke-sensors/src/uke_sensors.c",
-      "size": 75299,
-      "sha256": "aef947e50bf8110a5d0e2186182b020f8889e2b63cf831a40f59ab5d368c9344"
+      "size": 82974,
+      "sha256": "d043788c62d61c1a9bf9d58768de85ed4b30f99b66f934851d2437c70af9bd7f"
+    },
+    {
+      "path": "drivers/uke-sensors/src/uke_sensors_telemetry.h",
+      "size": 415,
+      "sha256": "def8764adbcd047bfefc62a0ca874f58d72a9226ff5acd54354f87f054bd5c29"
     },
     {
       "path": "drivers/uke-sensors/src/uke_ssc_proto.c",
@@ -1461,8 +1401,8 @@
     },
     {
       "path": "drivers/uke-sensors/src/uke_tftp.c",
-      "size": 15231,
-      "sha256": "add407a5ea8232ce4871abe73143a78447dc9a3f910247ca79c0a690a5c3e15b"
+      "size": 15314,
+      "sha256": "4e3f2d786af3820426b64ce041e2d7ebd987996423883111b4adfa662506bdb9"
     },
     {
       "path": "drivers/uke-sensors/src/uke_tftp.h",
@@ -1476,13 +1416,13 @@
     },
     {
       "path": "drivers/uke-sensors/tests/uke_ssc_host_test.c",
-      "size": 23078,
-      "sha256": "ebc83eaddaa4f4872db51397fa799b9db41f162ed349667ba505d62a474483da"
+      "size": 26987,
+      "sha256": "826ad195fdfd4214236d070f8473f0324b9524941c460b430d64e4b5a922643f"
     },
     {
       "path": "drivers/uke-sensors/uke_sensors.inf",
       "size": 1659,
-      "sha256": "7db73fb3b7f0b451e6f97d6473fe0a499a8dcfcddbab05792f3c77cea6773c50"
+      "sha256": "d02319f074d36d5013328cafbe94f09b7c4bd9651a6b47dcbe4304850f9b8cf9"
     },
     {
       "path": "drivers/uke-soc-arb/build.py",
@@ -1515,54 +1455,14 @@
       "sha256": "fc37a6eb323d5c7fd7d6aa190ddc6de96f31966479e52171a586496e4f712dcd"
     },
     {
-      "path": "drivers/uke-spmi-buttons/README.md",
-      "size": 720,
-      "sha256": "51fe39e95f304ce23462cc634d023ad745f74517c4ef99885a34cf6cf71b88ab"
-    },
-    {
-      "path": "drivers/uke-spmi-buttons/build.py",
-      "size": 11879,
-      "sha256": "7494c605a30e77b9da923e34701b3c3d7d5c9d19b9fd0da1e789d42735155a9b"
-    },
-    {
-      "path": "drivers/uke-spmi-buttons/src/uke_spmi_buttons.c",
-      "size": 34106,
-      "sha256": "8848d383439b4a58f5dd6a0d10e40264c2f21de6d5f410adc456250bb28f4b3a"
-    },
-    {
-      "path": "drivers/uke-spmi-buttons/src/uke_spmi_buttons_irq.h",
-      "size": 752,
-      "sha256": "ff4d6b4220b6d8312f5899365ac9bfad8a90e876c2bcd4fbf6284ef42d6a51ff"
-    },
-    {
-      "path": "drivers/uke-spmi-buttons/src/uke_spmi_hw.c",
-      "size": 17341,
-      "sha256": "e2e083f27f1714cf1d953271953535e1d72d64692dd247f89c4f8cfca6f508f4"
-    },
-    {
-      "path": "drivers/uke-spmi-buttons/src/uke_spmi_hw.h",
-      "size": 8718,
-      "sha256": "46812e1669fd8a478f951152e0a2bd280e9187d11447aed04956e4f305b1d37a"
-    },
-    {
-      "path": "drivers/uke-spmi-buttons/tests/uke_spmi_buttons_host_test.c",
-      "size": 25488,
-      "sha256": "3a2285a2765f1b678ea6388a09df4cf3667f25e1ed4e2814b762a4e354523f02"
-    },
-    {
-      "path": "drivers/uke-spmi-buttons/uke_spmi_buttons.inf",
-      "size": 1671,
-      "sha256": "0258f1e17530e6d25e587ab2f548ab7e0587f7456f29187ee410b500c2d76f7b"
+      "path": "drivers/uke-spmi/build.py",
+      "size": 9223,
+      "sha256": "f9b4da0dea24a6d79d4cd544fc6a5b446efc739024890cd44f8ac7465e6a71b1"
     },
     {
       "path": "drivers/uke-spmi/README.md",
       "size": 733,
       "sha256": "5b2542f2393bb1166879e37e64c188bbc5fcb029397ca64c0d95f489a2d11f17"
-    },
-    {
-      "path": "drivers/uke-spmi/build.py",
-      "size": 9223,
-      "sha256": "f9b4da0dea24a6d79d4cd544fc6a5b446efc739024890cd44f8ac7465e6a71b1"
     },
     {
       "path": "drivers/uke-spmi/src/uke_spmi_bus.c",
@@ -1600,14 +1500,54 @@
       "sha256": "0c3f8ef6f1c62da3ea4bcdde7e753f6475030cebb24ef0a001945845e5de2229"
     },
     {
-      "path": "drivers/uke-touch-hid/README.md",
-      "size": 1016,
-      "sha256": "1183e37334807943fefc03bb9b7f2047860e6d151d5c017770b91eb15145d6ea"
+      "path": "drivers/uke-spmi-buttons/build.py",
+      "size": 11879,
+      "sha256": "7494c605a30e77b9da923e34701b3c3d7d5c9d19b9fd0da1e789d42735155a9b"
+    },
+    {
+      "path": "drivers/uke-spmi-buttons/README.md",
+      "size": 720,
+      "sha256": "51fe39e95f304ce23462cc634d023ad745f74517c4ef99885a34cf6cf71b88ab"
+    },
+    {
+      "path": "drivers/uke-spmi-buttons/src/uke_spmi_buttons.c",
+      "size": 34106,
+      "sha256": "8848d383439b4a58f5dd6a0d10e40264c2f21de6d5f410adc456250bb28f4b3a"
+    },
+    {
+      "path": "drivers/uke-spmi-buttons/src/uke_spmi_buttons_irq.h",
+      "size": 752,
+      "sha256": "ff4d6b4220b6d8312f5899365ac9bfad8a90e876c2bcd4fbf6284ef42d6a51ff"
+    },
+    {
+      "path": "drivers/uke-spmi-buttons/src/uke_spmi_hw.c",
+      "size": 17341,
+      "sha256": "e2e083f27f1714cf1d953271953535e1d72d64692dd247f89c4f8cfca6f508f4"
+    },
+    {
+      "path": "drivers/uke-spmi-buttons/src/uke_spmi_hw.h",
+      "size": 8718,
+      "sha256": "46812e1669fd8a478f951152e0a2bd280e9187d11447aed04956e4f305b1d37a"
+    },
+    {
+      "path": "drivers/uke-spmi-buttons/tests/uke_spmi_buttons_host_test.c",
+      "size": 25488,
+      "sha256": "3a2285a2765f1b678ea6388a09df4cf3667f25e1ed4e2814b762a4e354523f02"
+    },
+    {
+      "path": "drivers/uke-spmi-buttons/uke_spmi_buttons.inf",
+      "size": 1671,
+      "sha256": "0258f1e17530e6d25e587ab2f548ab7e0587f7456f29187ee410b500c2d76f7b"
     },
     {
       "path": "drivers/uke-touch-hid/build.py",
       "size": 7830,
       "sha256": "f28c8b9fd46c194ea4f9bdeb93d60d94cdfede658327c7be0f46ce1cd2bc0ee7"
+    },
+    {
+      "path": "drivers/uke-touch-hid/README.md",
+      "size": 1016,
+      "sha256": "1183e37334807943fefc03bb9b7f2047860e6d151d5c017770b91eb15145d6ea"
     },
     {
       "path": "drivers/uke-touch-hid/src/uke_touch_hid.c",
@@ -1640,14 +1580,14 @@
       "sha256": "33742ed36d4b5431457f32e6dbe48ade8c0e9635ef45fdcaddee8ce16b02344d"
     },
     {
-      "path": "drivers/uke-tsens/README.md",
-      "size": 760,
-      "sha256": "8a53496d34f91b3f2a9b2693e03e4ce80fa8c44917345142a327f3c7053fd5e3"
-    },
-    {
       "path": "drivers/uke-tsens/build.py",
       "size": 9226,
       "sha256": "18b792c107ad49cee32836d032cf9a4de1993b33dabba292ecda603e19e29815"
+    },
+    {
+      "path": "drivers/uke-tsens/README.md",
+      "size": 760,
+      "sha256": "8a53496d34f91b3f2a9b2693e03e4ce80fa8c44917345142a327f3c7053fd5e3"
     },
     {
       "path": "drivers/uke-tsens/src/uke_tsens.c",
@@ -1675,14 +1615,14 @@
       "sha256": "9937650f776b8490b2901a53b10328c0136b7ebb9b9d4c8227734e8bfe0f6133"
     },
     {
-      "path": "drivers/uke-ufs/README.md",
-      "size": 1567,
-      "sha256": "12263015eaa279fae1ef1bedcdd337e7ebafd2ea7c46bd605b80da0eefd5c61b"
-    },
-    {
       "path": "drivers/uke-ufs/build.py",
       "size": 5422,
       "sha256": "9d14af5996c50edf24afb7aa9328fb1a1ccc1e34686279aa46bb237f540aa492"
+    },
+    {
+      "path": "drivers/uke-ufs/README.md",
+      "size": 1567,
+      "sha256": "12263015eaa279fae1ef1bedcdd337e7ebafd2ea7c46bd605b80da0eefd5c61b"
     },
     {
       "path": "drivers/uke-ufs/src/uke_ufs.h",
@@ -1725,14 +1665,14 @@
       "sha256": "a48d0cbff5bfbd2367d2add89920ef639316c9862d7fbe19fa503a2c6f5cbdff"
     },
     {
-      "path": "drivers/uke-usb-phy/README.md",
-      "size": 811,
-      "sha256": "80b613f7c9c614138e3aaf36e1f89c75c194fcf00ae1093e758a2c365b0a9182"
-    },
-    {
       "path": "drivers/uke-usb-phy/build.py",
       "size": 7434,
       "sha256": "ab0363b482e7418d21ce1fa9cb52ede72a535c85514eb77b4014a7ef9bc8aaf3"
+    },
+    {
+      "path": "drivers/uke-usb-phy/README.md",
+      "size": 811,
+      "sha256": "80b613f7c9c614138e3aaf36e1f89c75c194fcf00ae1093e758a2c365b0a9182"
     },
     {
       "path": "drivers/uke-usb-phy/src/uke_usb_phy.c",
@@ -1765,11 +1705,6 @@
       "sha256": "c41323da50b0cdcdc250143359f90a1d9e338ebd3bbc3f203852315cc2637b3d"
     },
     {
-      "path": "drivers/uke-wpss/README.md",
-      "size": 963,
-      "sha256": "338eb7a1a1a8a22d0f70d561a10bfdcfba9d42658c1fec39259de2d90b7e27cc"
-    },
-    {
       "path": "drivers/uke-wpss/build.py",
       "size": 30422,
       "sha256": "de2b63ffee2dfc5aa822a1e6ece0d3a12fef0e453cdb5486729c51410328cf3d"
@@ -1778,6 +1713,11 @@
       "path": "drivers/uke-wpss/inf/uke_wpss.inf",
       "size": 2117,
       "sha256": "7b5989fb25c05f900b00a674a1169518a04dcabe8ed92a46e022e7fc274196c9"
+    },
+    {
+      "path": "drivers/uke-wpss/README.md",
+      "size": 963,
+      "sha256": "338eb7a1a1a8a22d0f70d561a10bfdcfba9d42658c1fec39259de2d90b7e27cc"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss.c",
@@ -1920,6 +1860,11 @@
       "sha256": "e843120da652a79f228612ed0ef58d55a15aaa90ae47acca917539bf411c1c64"
     },
     {
+      "path": "gpl/uke-touch-thp/build.py",
+      "size": 2259,
+      "sha256": "8f2c04a7f44cc7cf12b8420ad5388431e994c051ffdea9cac27468ef075dea35"
+    },
+    {
       "path": "gpl/uke-touch-thp/COPYING.GPL-3.0",
       "size": 35148,
       "sha256": "0ae0485a5bd37a63e63603596417e4eb0e653334fa6c7f932ca3a0e85d4af227"
@@ -1928,16 +1873,6 @@
       "path": "gpl/uke-touch-thp/NOTICE.md",
       "size": 1601,
       "sha256": "dccbb102169210e80be6cc661ee5dea7a6cdde6dc467c324391ce169c9807548"
-    },
-    {
-      "path": "gpl/uke-touch-thp/README.md",
-      "size": 1169,
-      "sha256": "b12f38294d20092a8dfb2d23980b6ce7bfd88589d718ae00700614375c5feae9"
-    },
-    {
-      "path": "gpl/uke-touch-thp/build.py",
-      "size": 2259,
-      "sha256": "8f2c04a7f44cc7cf12b8420ad5388431e994c051ffdea9cac27468ef075dea35"
     },
     {
       "path": "gpl/uke-touch-thp/patches/nt36532-thp-bounded-assignment.patch",
@@ -1958,6 +1893,11 @@
       "path": "gpl/uke-touch-thp/patches/nt36532-thp-tracking-id-wrap.patch",
       "size": 2143,
       "sha256": "c3bdd3150e23fee5d987a77b1a2e1ffa0566eb0bb3d68537aa00e0fdec1c28db"
+    },
+    {
+      "path": "gpl/uke-touch-thp/README.md",
+      "size": 1169,
+      "sha256": "b12f38294d20092a8dfb2d23980b6ce7bfd88589d718ae00700614375c5feae9"
     },
     {
       "path": "gpl/uke-touch-thp/uke_thp_replay.cpp",
@@ -1995,14 +1935,79 @@
       "sha256": "77c2deceae0fb57eea3d5bd84e515be0dde5bd5880411b10452ca819ae578b6a"
     },
     {
+      "path": "LICENSE",
+      "size": 1088,
+      "sha256": "d1f13dedc341618c07fd0d756fa6095eaa1b9a78182d857c68e837280ba3f22c"
+    },
+    {
+      "path": "LICENSES/Apache-2.0.txt",
+      "size": 11359,
+      "sha256": "8c6db340475136df3c1201d458fa5755698eace76e510471ecc9d857d6083dac"
+    },
+    {
+      "path": "LICENSES/BSD-2-Clause-Patent.txt",
+      "size": 2569,
+      "sha256": "10500282524f6f9e8c656779f3af9975875ad886181a1f9e7ff0034bcb2f70f5"
+    },
+    {
+      "path": "LICENSES/GPL-2.0.txt",
+      "size": 17984,
+      "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6"
+    },
+    {
+      "path": "LICENSES/GPL-3.0.txt",
+      "size": 35148,
+      "sha256": "0ae0485a5bd37a63e63603596417e4eb0e653334fa6c7f932ca3a0e85d4af227"
+    },
+    {
+      "path": "LICENSES/MIT.txt",
+      "size": 1088,
+      "sha256": "d1f13dedc341618c07fd0d756fa6095eaa1b9a78182d857c68e837280ba3f22c"
+    },
+    {
+      "path": "LICENSES/MS-PL.txt",
+      "size": 2665,
+      "sha256": "07639618c7b94ab9953cc61715f6325877e1854dca611ed9b1bd54497cf5e93a"
+    },
+    {
       "path": "platform/sm7675/hw_db.json",
       "size": 11987,
       "sha256": "9a0ae3b2e2f40f7d18620b0a16fd29fe3310446876cbc9518bb7c963b64b3c81"
     },
     {
+      "path": "README.md",
+      "size": 14209,
+      "sha256": "77de423b305831dd6d227b0610dff06eb85b134eb9a1337b4357714dd3f9ec67"
+    },
+    {
+      "path": "README.zh-CN.md",
+      "size": 14240,
+      "sha256": "b3cd024b0524ad60b17d51e1fc078d764f4a517d90b9f49ae96f3ff1a5c10088"
+    },
+    {
+      "path": "REUSE.toml",
+      "size": 1032,
+      "sha256": "891c9a67632a8e81368b615dc63363bcbd561dbe3eb53a869416526647784a15"
+    },
+    {
+      "path": "SECURITY.md",
+      "size": 816,
+      "sha256": "de26171d49a0058e914e1284d9b82c73059e5769b89be8ff809da0a4f214ab39"
+    },
+    {
       "path": "sonar-project.properties",
       "size": 803,
       "sha256": "a4b5938e4f71dea5575ec99740a63ef5dd51ade56b2013e884f6bd4762661b71"
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES.md",
+      "size": 11817,
+      "sha256": "8721d0bf41295f990fa20d82f20a229b6c5b430df0b2091e04409938cccdb9cd"
+    },
+    {
+      "path": "THIRD_PARTY_NOTICES.zh-CN.md",
+      "size": 11554,
+      "sha256": "048a4c9f5adf9dd9b22b6fdd163c0c4e9a03868ea31ca1a328e65422d0813cd5"
     },
     {
       "path": "tools/apply_license.py",

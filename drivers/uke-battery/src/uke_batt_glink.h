@@ -213,6 +213,13 @@ extern "C" {
 #define UKE_PMIC_CAPACITY_GRACE_MS     15000U
 #define UKE_SOC_AGE_UNKNOWN            0xFFFFFFFFU
 
+typedef struct _UKE_PMIC_PROBE_BACKOFF {
+    uke_u64 ProbeAfterMs;
+    uke_u32 DelayMs;
+} UKE_PMIC_PROBE_BACKOFF;
+
+void UkePmicDelayNextProbe(UKE_PMIC_PROBE_BACKOFF *backoff, uke_u64 nowMs);
+
 typedef enum _UKE_SOC_SOURCE {
     UKE_SOC_NONE, UKE_SOC_GLINK_FRESH, UKE_SOC_GLINK_CACHED, UKE_SOC_SPMI_FALLBACK
 } UKE_SOC_SOURCE;

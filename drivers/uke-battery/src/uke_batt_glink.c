@@ -56,6 +56,16 @@ uke_u32 UkePmicRxConsumesSlot(UKE_PMIC_RX_ROUTE route)
     return route == UKE_PMIC_RX_UNRELATED;
 }
 
+void UkePmicDelayNextProbe(UKE_PMIC_PROBE_BACKOFF *backoff, uke_u64 nowMs)
+{
+    if (backoff->DelayMs == 0U) {
+        backoff->DelayMs = 500U;
+    } else if (backoff->DelayMs < 8000U) {
+        backoff->DelayMs *= 2U;
+    }
+    backoff->ProbeAfterMs = nowMs + backoff->DelayMs;
+}
+
 void UkePmicAdvanceGlinkGen(UKE_PMIC_SOC_CACHE *cache)
 {
     ++cache->GlinkGen;

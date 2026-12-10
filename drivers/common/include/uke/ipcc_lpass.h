@@ -25,7 +25,7 @@ static inline unsigned int UkeIpccLpassPending(unsigned int id)
     return id == UKE_IPCC_LPASS_SMP2P_ID ? UKE_IPCC_LPASS_SMP2P : 0U;
 }
 
-/* Milliseconds, zero means a healthy steady-state subscription can wait indefinitely. */
+/* Doorbells shorten the wait. A periodic scan also covers coalesced or missed signals. */
 static inline unsigned int UkeIpccLpassWaitMs(int ready, int active, int provider)
 {
     if (!ready) {
@@ -34,5 +34,5 @@ static inline unsigned int UkeIpccLpassWaitMs(int ready, int active, int provide
     if (active) {
         return 5U;
     }
-    return provider ? 0U : 50U;
+    return provider ? 25U : 50U;
 }

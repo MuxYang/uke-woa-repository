@@ -276,6 +276,99 @@ void UkeBattFilterAnchor(UKE_BATT_FILTER_STATE *state, uke_u32 socPct, uke_u32 p
     *state = aligned;
 }
 
+#define UKE_BATT_SOC_PPM_FULL          1000000U
+#define UKE_BATT_COULOMB_MAX_GAP_MS     180000U
+#define UKE_BATT_REST_MIN_MS             60000U
+#define UKE_BATT_COULOMB_MAX_MA          20000
+
+void UkeBattCoulombAnchor(UKE_BATT_COULOMB_STATE *state, uke_u32 socCentiPct,
+    uke_u64 nowMs, uke_i32 ibatMa, int currentValid, int canCharge)
+{
+    UKE_BATT_COULOMB_STATE fresh = { 0 };
+
+    fresh.SocPpm = socCentiPct <= 10000U ? socCentiPct * 100U : UKE_BATT_SOC_PPM_FULL;
+    fresh.Anchored = 1;
+    fresh.LastSampleMs = nowMs;
+    fresh.LastValidMs = nowMs;
+    fresh.PreviousMa = ibatMa < 0 && !canCharge ? 0 : ibatMa;
+    fresh.HasCurrent = currentValid && ibatMa >= -UKE_BATT_COULOMB_MAX_MA &&
+        ibatMa <= UKE_BATT_COULOMB_MAX_MA;
+    *state = fresh;
+}
+
+uke_u32 UkeBattCoulombUpdate(UKE_BATT_COULOMB_STATE *state, uke_u32 fullMah, uke_u64 nowMs,
+    uke_u32 vbatMv, uke_i32 ibatMa, int currentValid, int canCharge)
+{
+    uke_u64 gap = nowMs - state->LastSampleMs;
+    uke_u32 elapsedMs = gap <= UKE_BATT_COULOMB_MAX_GAP_MS ? (uke_u32)gap : 0U;
+    uke_i32 current = ibatMa < 0 && !canCharge ? 0 : ibatMa;
+    uke_i64 soc = (uke_i64)state->SocPpm;
+    int continuous;
+
+    currentValid = currentValid && ibatMa >= -UKE_BATT_COULOMB_MAX_MA && ibatMa <= UKE_BATT_COULOMB_MAX_MA;
+    continuous = currentValid && state->HasCurrent && elapsedMs != 0U;
+    if (fullMah == 0U) {
+        fullMah = UKE_BATT_FALLBACK_FULL_MAH;
+    }
+    if (fullMah != state->FullMah) {
+        state->FullMah = fullMah;
+        state->Remainder = 0;
+    }
+    if (continuous) {
+        /* Trapezoidal integration of two valid signed BCL samples.
+         * Keep the division remainder so short intervals retain their charge. */
+        uke_i64 previous = state->PreviousMa < 0 && !canCharge ? 0 : state->PreviousMa;
+        uke_i64 denominator = (uke_i64)fullMah * 7200000LL;
+        uke_i64 delta = state->Remainder -
+            (previous + current) * elapsedMs * UKE_BATT_SOC_PPM_FULL;
+        soc += delta / denominator;
+        state->Remainder = delta % denominator;
+    }
+    state->HasCurrent = currentValid;
+    state->PreviousMa = current;
+    state->LastSampleMs = nowMs;
+    if (currentValid) {
+        state->LastValidMs = nowMs;
+    }
+
+    if (continuous && vbatMv != 0U && ibatMa >= -150 && ibatMa <= 150) {
+        if (state->RestMs < UKE_BATT_REST_MIN_MS) {
+            state->RestMs += elapsedMs;
+        } else {
+            uke_i64 target = (uke_i64)UkeBattOcvToSocPercent(UkeBattEstimateOcvMv(vbatMv, ibatMa)) * 10000LL;
+            uke_i64 step = (uke_i64)elapsedMs / 30LL; /* at most 0.2 percentage points per minute */
+            if (target < soc) {
+                soc = target > soc - step ? target : soc - step;
+            } else if (canCharge && ibatMa < -UKE_BATT_CHG_THRESHOLD_MA) {
+                soc = target < soc + step ? target : soc + step;
+            }
+        }
+    } else {
+        state->RestMs = 0U;
+    }
+
+    if (currentValid && ibatMa >= 0 && vbatMv != 0U && vbatMv <= 3200U &&
+        UkeBattEstimateOcvMv(vbatMv, ibatMa) <= 3400U) {
+        if (state->LowVoltageSamples < 2U) {
+            ++state->LowVoltageSamples;
+        }
+        if (state->LowVoltageSamples >= 2U && soc > 50000LL) {
+            soc = 50000LL;
+            state->Remainder = 0;
+        }
+    } else {
+        state->LowVoltageSamples = 0U;
+    }
+    if (soc <= 0 || soc >= UKE_BATT_SOC_PPM_FULL) {
+        soc = soc <= 0 ? 0 : UKE_BATT_SOC_PPM_FULL;
+        if ((soc == 0 && state->Remainder < 0) || (soc != 0 && state->Remainder > 0)) {
+            state->Remainder = 0;
+        }
+    }
+    state->SocPpm = (uke_u32)soc;
+    return state->SocPpm / 100U;
+}
+
 static void UkeBattStepFallbackSoc(
     UKE_BATT_FILTER_STATE *state, uke_u32 targetSoc, uke_u32 rawOcv, int chargingConfirmed, uke_u32 elapsedMs)
 {

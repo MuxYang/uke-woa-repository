@@ -8,6 +8,7 @@
 #include "uke_ssc_proto.h"
 #include "uke_tftp.h"
 #include "uke_fastrpc.h"
+#include "uke_sensors_telemetry.h"
 
 typedef struct _MOCK_FILE {
     const uint8_t *Data;
@@ -72,8 +73,9 @@ static int MockReadDir(void *Ctx, void *Dh, char *OutName, uint32_t Cap)
     int *idx = (int *)Dh;
     (void)Ctx;
     if (*idx == 0) {
-        if (OutName == NULL || Cap == 0U) { return 0; }
-        (void)strcpy_s(OutName, Cap, "bmi323.json");
+        static const char name[] = "bmi323.json";
+        if (OutName == NULL || Cap < sizeof(name)) { return 0; }
+        memcpy(OutName, name, sizeof(name));
         (*idx)++;
         return 1;
     }
@@ -103,8 +105,107 @@ static int g_Pass = 0;
     else { g_Pass++; } \
 } while (0)
 
+typedef struct _MOCK_TFTP {
+    unsigned DataAttempts;
+    unsigned Closed;
+    int FailData;
+} MOCK_TFTP;
+
+static void *MockTftpOpenRead(void *Ctx, const char *Path, uint32_t *OutSize)
+{
+    (void)Path;
+    *OutSize = 3U;
+    return Ctx;
+}
+
+static int32_t MockTftpReadAt(void *Ctx, void *File, uint32_t Offset, uint8_t *Buf, uint32_t Len)
+{
+    (void)Ctx;
+    (void)File;
+    if (Offset != 0U || Len < 3U) { return -1; }
+    memcpy(Buf, "ssc", 3U);
+    return 3;
+}
+
+static void MockTftpClose(void *Ctx, void *File)
+{
+    MOCK_TFTP *mock = (MOCK_TFTP *)Ctx;
+    (void)File;
+    ++mock->Closed;
+}
+
+static int MockTftpSend(void *Ctx, uint32_t LocalPort, uint32_t RemoteNode, uint32_t RemotePort,
+                        const uint8_t *Data, uint32_t Len)
+{
+    MOCK_TFTP *mock = (MOCK_TFTP *)Ctx;
+    (void)LocalPort;
+    (void)RemoteNode;
+    (void)RemotePort;
+    if (Len >= 4U && Data[1] == UKE_TFTP_OP_DATA) {
+        ++mock->DataAttempts;
+        return mock->FailData ? -1 : 0;
+    }
+    return 0;
+}
+
+static void TestTftpSendFailure(void)
+{
+    static const uint8_t rrq[] = "\0\1registry\0octet";
+    static const uint8_t rrqWithOptions[] = "\0\1registry\0octet\0blksize\0" "512";
+    static const uint8_t ack0[] = { 0U, UKE_TFTP_OP_ACK, 0U, 0U };
+    static const uint8_t ack1[] = { 0U, UKE_TFTP_OP_ACK, 0U, 1U };
+    MOCK_TFTP mock = { 0 };
+    UKE_TFTP_OPS ops = { MockTftpOpenRead, NULL, MockTftpReadAt, NULL, MockTftpClose, MockTftpSend, NULL, &mock };
+    UKE_TFTP_SERVER server;
+    uint32_t tid;
+
+    UkeTftpInit(&server, 0x1000U, &ops);
+    mock.FailData = 1;
+    UkeTftpHandlePacket(&server, 0x1000U, 5U, 20U, rrq, sizeof(rrq));
+    CHECK(mock.DataAttempts == 1U && server.BytesSent == 0U && server.ErrCount == 1U,
+          "failed initial DATA is not counted as sent");
+    CHECK(mock.Closed == 1U && !server.Sessions[0].Active && !server.Sessions[0].LastCompleted,
+          "failed initial DATA closes the session without completion");
+
+    UkeTftpHandlePacket(&server, 0x1000U, 5U, 20U, rrqWithOptions, sizeof(rrqWithOptions));
+    CHECK(mock.DataAttempts == 1U && server.Sessions[0].Active, "option negotiation waits for ACK 0");
+    tid = server.Sessions[0].LocalPort;
+    UkeTftpHandlePacket(&server, tid, 5U, 20U, ack0, sizeof(ack0));
+    CHECK(mock.DataAttempts == 2U && server.BytesSent == 0U && server.ErrCount == 2U && mock.Closed == 2U &&
+          !server.Sessions[0].Active && !server.Sessions[0].LastCompleted,
+          "failed final DATA after OACK does not complete or count bytes");
+
+    mock.FailData = 0;
+    UkeTftpHandlePacket(&server, 0x1000U, 5U, 20U, rrq, sizeof(rrq));
+    CHECK(mock.DataAttempts == 3U && server.BytesSent == 3U && server.Sessions[0].LastCompleted,
+          "successful retry counts only the delivered payload");
+    UkeTftpHandlePacket(&server, server.Sessions[0].LocalPort, 5U, 20U, ack1, sizeof(ack1));
+    CHECK(mock.Closed == 3U && !server.Sessions[0].Active, "final ACK closes the completed session");
+    UkeTftpCleanup(&server);
+}
+
+static void TestTelemetryCadence(void)
+{
+    uint64_t next = 0U;
+    unsigned writes = 0U;
+    uint64_t call;
+
+    CHECK(UkeSensorTelemetryDue(&next, 0U, 0) && next == 2000U, "initial telemetry is due");
+    for (call = 1U; call <= 2171U; ++call) {
+        if (UkeSensorTelemetryDue(&next, call, 0)) {
+            ++writes;
+        }
+    }
+    CHECK(writes == 1U && next == 4000U, "2171 calls do not cause per-RPC publication");
+    CHECK(UkeSensorTelemetryDue(&next, 2300U, 1) && next == 4300U, "state transitions bypass the cadence");
+    CHECK(!UkeSensorTelemetryDue(&next, 4299U, 0), "periodic snapshot waits a full two seconds");
+    CHECK(UkeSensorTelemetryDue(&next, 4300U, 0), "last pending snapshot can publish when traffic goes idle");
+}
+
 int main(void)
 {
+    TestTftpSendFailure();
+    TestTelemetryCadence();
     /* 1. Lookup request encoding & QMI wrapping with LARGE=1 TLV 0x10 */
     {
         uint8_t pb[256], qmi[300];
@@ -335,7 +436,7 @@ int main(void)
         UKE_FRPC_FS_OPS ops;
         uint8_t inWire[512], outWire[512];
         uint32_t inLen, outLen, res, fd = 0U;
-        UKE_FRPC_IOBUF req[5], rsp[4];
+        UKE_FRPC_IOBUF req[5], rsp[UKE_FRPC_MAX_IOBUFS];
 
         memset(&ops, 0, sizeof(ops));
         ops.OpenFile  = MockOpenFile;

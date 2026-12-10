@@ -170,7 +170,7 @@ static void TestSmp2pAndGlink(void)
 {
     static UINT8 smem[0x40000];
     UINT8 tcsr[16];
-    UKE_ADSP_PROTO_OPS ops = { 0, MockIpccKick, 0, 0 };
+    UKE_ADSP_PROTO_OPS ops = { 0, MockIpccKick, 0, 0, 0 };
     UKE_ADSP_SMP2P_CTX p2p;
     UKE_ADSP_GLINK_CTX glink;
     static UINT8 pool0[4 * 256];
@@ -438,7 +438,7 @@ static void TestP1W2Hardening(void)
 {
     static UINT8 smem[0x40000];
     UINT8 tcsr[16];
-    UKE_ADSP_PROTO_OPS ops = { 0, MockIpccKick, 0, 0 };
+    UKE_ADSP_PROTO_OPS ops = { 0, MockIpccKick, 0, 0, 0 };
     UKE_ADSP_GLINK_CTX glink;
     static UINT8 pool0[4 * 64];
     UINT32 rxOff = 0U, rxSz = 0U, existed = 0U;
@@ -646,13 +646,13 @@ static void TestP3W2Maturation(void)
               "SSR with confirmed SMMU/DSP isolation reclaims slots and bumps DspEpoch");
     }
 
-    /* 3. GLINK ADSP-G7 (RX_INTENT_REQ after IntentsPosted), ADSP-G8 (CMD_CLOSE full reset), ADSP-G11 (dedup) */
+    /* 3. GLINK intent ACK routing, CLOSE state reset and OPEN deduplication. */
     {
         static UINT8 smem[0x40000];
         UINT8 tcsr[16];
         static UINT8 pool[4 * 64];
         UKE_ADSP_GLINK_CTX glink;
-        UKE_ADSP_PROTO_OPS ops = { 0, MockIpccKick, 0, 0 };
+        UKE_ADSP_PROTO_OPS ops = { 0, MockIpccKick, 0, 0, 0 };
         UINT32 rxOff = 0U, rxSz = 0U, existed = 0U, pos = 0U;
 
         memset(tcsr, 0, sizeof(tcsr));
@@ -692,7 +692,8 @@ static void TestP3W2Maturation(void)
         pos += 16U;
         Wr32(smem, glink.DescOffset + 0x0CU, pos);
         CHECK(UkeAdspGlinkPollRx(&glink) == UKE_ADSP_OK, "P3W2 PollRx open+dedup");
-        CHECK(glink.Channels[0].Up == 1U && glink.Channels[0].IntentsPosted == 1U, "P3W2 channel UP");
+        CHECK(glink.Channels[0].Up == 1U && glink.Channels[0].LocalIntents[3].State == UKE_ADSP_INTENT_POSTED,
+              "P3W2 channel UP and initial credits posted");
         CHECK(strcmp(glink.UnknownNames, "PMI") == 0, "ADSP-G11 deduplicates repeated unknown names");
 
         /* ADSP-G7: RX_INTENT_ACK matches RemoteCid */
@@ -701,8 +702,9 @@ static void TestP3W2Maturation(void)
         Wr32(smem, rxOff + pos + 4U, 1U);
         pos += 8U;
         Wr32(smem, glink.DescOffset + 0x0CU, pos);
-        CHECK(UkeAdspGlinkPollRx(&glink) == UKE_ADSP_OK && glink.Channels[0].IntentReqPending == 0U,
-              "ADSP-G7 RX_INTENT_ACK matches RemoteCid");
+        CHECK(UkeAdspGlinkPollRx(&glink) == UKE_ADSP_OK &&
+              glink.Channels[0].IntentReqAck == UKE_ADSP_INTENT_ACK_GRANTED,
+              "ADSP-G7 RX_INTENT_ACK matches RemoteCid and waits for the advertisement");
 
         /* ADSP-G8: CMD_CLOSE resets full channel state so clean reopen works */
         Wr32(smem, rxOff + pos + 0U, (UINT32)UKE_ADSP_GLINK_CMD_CLOSE | (9U << 16U));
@@ -711,7 +713,7 @@ static void TestP3W2Maturation(void)
         Wr32(smem, glink.DescOffset + 0x0CU, pos);
         CHECK(UkeAdspGlinkPollRx(&glink) == UKE_ADSP_OK, "ADSP-G8 PollRx CMD_CLOSE");
         CHECK(glink.Channels[0].Up == 0U && glink.Channels[0].LocalOpenSent == 0U &&
-              glink.Channels[0].IntentsPosted == 0U && glink.Channels[0].RemoteCid == 0U,
+              glink.Channels[0].LocalIntents[0].State == UKE_ADSP_INTENT_UNPOSTED && glink.Channels[0].RemoteCid == 0U,
               "ADSP-G8 CMD_CLOSE resets full per-channel state");
     }
 
@@ -746,11 +748,159 @@ static void TestP3W2Maturation(void)
 
 #include "../../common/include/uke/ipcc_lpass.h"
 
+enum { TEST_TX = 32, TEST_RX = 1056, TEST_FIFO = 1024, TEST_FASTRPC = 3, TEST_REMOTE_CID = 9 };
+
+static UINT64 MockNowMs(void *ctx)
+{
+    return *(const UINT64 *)ctx;
+}
+
+static void TestGlinkProgressAndFatal(void)
+{
+    UINT8 smem[TEST_RX + TEST_FIFO] = { 0 };
+    UINT8 pool[64];
+    const UINT8 request[24] = { 0 };
+    UKE_ADSP_GLINK_CTX glink = { 0 };
+    UINT64 now = 0U;
+    UINT32 pos = 0U, i, head, txCount;
+    UKE_ADSP_GLINK_CH *ch = &glink.Channels[TEST_FASTRPC];
+
+    glink.SmemBase = smem;
+    glink.TxFifoOffset = TEST_TX;
+    glink.RxFifoOffset = TEST_RX;
+    glink.TxFifoSize = glink.RxFifoSize = TEST_FIFO;
+    glink.Ops.NowMs = MockNowMs;
+    glink.Ops.UserCtx = &now;
+    CHECK(UkeAdspGlinkRegisterChannel(&glink, TEST_FASTRPC, "fastrpcglink-apps-dsp",
+              0U, sizeof(pool), 1U, pool, OnChState, OnChRx, NULL) == UKE_ADSP_OK, "register FastRPC");
+    ch->RemoteCid = TEST_REMOTE_CID;
+    ch->Up = ch->RemoteOpen = ch->LocalOpenAcked = 1U;
+    OnChState(NULL, TEST_FASTRPC, 1U);
+    CHECK(UkeAdspGlinkPollRx(&glink) == UKE_ADSP_OK && ch->LocalIntents[0].State == UKE_ADSP_INTENT_POSTED,
+          "initial local intent posted");
+
+    for (i = 0U; i < UKE_ADSP_GLINK_RX_BATCH; ++i) {
+        Wr32(smem, TEST_RX + pos, UKE_ADSP_GLINK_CMD_SIGNALS);
+        pos += 8U;
+    }
+    Wr32(smem, TEST_RX + pos, UKE_ADSP_GLINK_CMD_TX_DATA | (TEST_REMOTE_CID << 16));
+    Wr32(smem, TEST_RX + pos + 4U, 1U);
+    Wr32(smem, TEST_RX + pos + 8U, 16U);
+    smem[TEST_RX + pos + 16U] = 0x55U;
+    pos += 32U;
+    Wr32(smem, 12U, pos);
+    gLastRxLen = 0U;
+    CHECK(UkeAdspGlinkPollRx(&glink) == UKE_ADSP_OK && glink.MoreRxPending == 1U &&
+          Rd32(smem, 8U) == pos - 32U && gLastRxLen == 0U, "yield after 64 frames with FastRPC data pending");
+
+    /* Leave space for DONE, but not for the 16-byte non-reuse advertisement. */
+    head = Rd32(smem, 4U);
+    Wr32(smem, 0U, head + UKE_ADSP_GLINK_FIFO_RESERVE + 8U);
+    CHECK(UkeAdspGlinkPollRx(&glink) == UKE_ADSP_OK && glink.MoreRxPending == 0U &&
+          Rd32(smem, 8U) == pos && gLastRxCh == TEST_FASTRPC && gLastRxLen == 16U && gLastRxBuf[0] == 0x55U,
+          "worker continuation delivers frame 65");
+    CHECK((Rd32(smem, TEST_TX + head) & 0xFFFFU) == UKE_ADSP_GLINK_CMD_RX_DONE &&
+          ch->LocalIntents[0].State == UKE_ADSP_INTENT_UNPOSTED, "DONE commits while re-post stays pending");
+    head = Rd32(smem, 4U);
+    Wr32(smem, 0U, head);
+    CHECK(UkeAdspGlinkPollRx(&glink) == UKE_ADSP_OK && ch->LocalIntents[0].State == UKE_ADSP_INTENT_POSTED &&
+          (Rd32(smem, TEST_TX + head) & 0xFFFFU) == UKE_ADSP_GLINK_CMD_RX_INTENT,
+          "re-post retried when FIFO space returns");
+
+    head = Rd32(smem, 4U);
+    Wr32(smem, TEST_RX + pos, UKE_ADSP_GLINK_CMD_RX_INTENT_REQ | (TEST_REMOTE_CID << 16));
+    Wr32(smem, TEST_RX + pos + 4U, sizeof(request));
+    pos += 8U;
+    Wr32(smem, 12U, pos);
+    CHECK(UkeAdspGlinkPollRx(&glink) == UKE_ADSP_OK &&
+          (Rd32(smem, TEST_TX + head) & 0xFFFFU) == UKE_ADSP_GLINK_CMD_RX_INTENT_ACK &&
+          Rd32(smem, TEST_TX + head + 4U) == 0U, "already advertised local credit cannot satisfy a new request");
+
+    txCount = glink.TxMsgs;
+    CHECK(UkeAdspGlinkTrySend(&glink, TEST_FASTRPC, request, sizeof(request)) == UKE_ADSP_ERR_AGAIN &&
+          ch->IntentReqPending && ch->IntentReqSize == sizeof(request) && glink.TxMsgs == txCount + 1U,
+          "no remote credit starts one bounded request");
+    now = UKE_ADSP_GLINK_INTENT_WAIT_MS - 1U;
+    CHECK(UkeAdspGlinkTrySend(&glink, TEST_FASTRPC, request, sizeof(request)) == UKE_ADSP_ERR_AGAIN &&
+          glink.TxMsgs == txCount + 1U, "no duplicate request before deadline");
+    ++now;
+    CHECK(UkeAdspGlinkTrySend(&glink, TEST_FASTRPC, request, sizeof(request)) == UKE_ADSP_ERR_AGAIN &&
+          glink.TxMsgs == txCount + 2U, "retry after missing ACK");
+
+    Wr32(smem, TEST_RX + pos, UKE_ADSP_GLINK_CMD_RX_INTENT_ACK | (TEST_REMOTE_CID << 16));
+    Wr32(smem, TEST_RX + pos + 4U, 0U);
+    pos += 8U;
+    Wr32(smem, 12U, pos);
+    CHECK(UkeAdspGlinkPollRx(&glink) == UKE_ADSP_OK && ch->IntentReqAck == UKE_ADSP_INTENT_ACK_REJECTED,
+          "peer denial recorded");
+    now += UKE_ADSP_GLINK_INTENT_RETRY_MS - 1U;
+    CHECK(UkeAdspGlinkTrySend(&glink, TEST_FASTRPC, request, sizeof(request)) == UKE_ADSP_ERR_AGAIN &&
+          glink.TxMsgs == txCount + 2U, "rejected request observes short backoff");
+    ++now;
+    CHECK(UkeAdspGlinkTrySend(&glink, TEST_FASTRPC, request, sizeof(request)) == UKE_ADSP_ERR_AGAIN &&
+          glink.TxMsgs == txCount + 3U, "rejected request retries");
+
+    Wr32(smem, TEST_RX + pos, UKE_ADSP_GLINK_CMD_RX_INTENT_ACK | (TEST_REMOTE_CID << 16));
+    Wr32(smem, TEST_RX + pos + 4U, 1U);
+    pos += 8U;
+    Wr32(smem, 12U, pos);
+    CHECK(UkeAdspGlinkPollRx(&glink) == UKE_ADSP_OK && ch->IntentReqPending &&
+          ch->IntentReqAck == UKE_ADSP_INTENT_ACK_GRANTED, "positive ACK alone does not supply a credit");
+    Wr32(smem, TEST_RX + pos, UKE_ADSP_GLINK_CMD_RX_INTENT | (TEST_REMOTE_CID << 16));
+    Wr32(smem, TEST_RX + pos + 4U, 1U);
+    Wr32(smem, TEST_RX + pos + 8U, sizeof(request));
+    Wr32(smem, TEST_RX + pos + 12U, 42U);
+    pos += 16U;
+    Wr32(smem, 12U, pos);
+    CHECK(UkeAdspGlinkPollRx(&glink) == UKE_ADSP_OK && !ch->IntentReqPending &&
+          UkeAdspGlinkTrySend(&glink, TEST_FASTRPC, request, sizeof(request)) == UKE_ADSP_OK,
+          "adequate remote advertisement resumes sending");
+
+    glink.NegotiatedFeatures = UKE_ADSP_GLINK_FEAT_REUSE;
+    head = Rd32(smem, 4U);
+    Wr32(smem, 0U, head + UKE_ADSP_GLINK_FIFO_RESERVE);
+    Wr32(smem, TEST_RX + pos, UKE_ADSP_GLINK_CMD_TX_DATA | (TEST_REMOTE_CID << 16));
+    Wr32(smem, TEST_RX + pos + 4U, 1U);
+    Wr32(smem, TEST_RX + pos + 8U, 16U);
+    pos += 32U;
+    Wr32(smem, 12U, pos);
+    CHECK(UkeAdspGlinkPollRx(&glink) == UKE_ADSP_OK && Rd32(smem, 4U) == head &&
+          ch->LocalIntents[0].State == UKE_ADSP_INTENT_DONE_REUSE,
+          "full TX FIFO retains reusable completion without dropping it");
+    Wr32(smem, 0U, head);
+    CHECK(UkeAdspGlinkPollRx(&glink) == UKE_ADSP_OK && Rd32(smem, 4U) == head + 8U &&
+          (Rd32(smem, TEST_TX + head) & 0xFFFFU) == UKE_ADSP_GLINK_CMD_RX_DONE_REUSE &&
+          ch->LocalIntents[0].State == UKE_ADSP_INTENT_POSTED,
+          "reusable completion returns one credit after pressure clears");
+
+    Wr32(smem, 8U, 0U);
+    pos = UKE_ADSP_GLINK_RX_BATCH * 8U;
+    Wr32(smem, TEST_RX + pos, UKE_ADSP_GLINK_CMD_TX_DATA | (TEST_REMOTE_CID << 16));
+    Wr32(smem, TEST_RX + pos + 4U, 1U);
+    Wr32(smem, TEST_RX + pos + 8U, 16U);
+    Wr32(smem, 12U, pos + 16U);
+    CHECK(UkeAdspGlinkPollRx(&glink) == UKE_ADSP_OK && Rd32(smem, 8U) == pos &&
+          glink.MoreRxPending == 0U, "a partial frame after a full batch does not busy-loop");
+
+    txCount = glink.TxMsgs;
+    CHECK(UkeAdspGlinkObserveFatal(&glink, UKE_ADSP_SMP2P_BIT_READY | UKE_ADSP_SMP2P_BIT_HANDOVER) == 0U &&
+          UkeAdspGlinkGetUpMask(&glink) != 0U, "ready and handover leave transport available");
+    CHECK(UkeAdspGlinkObserveFatal(&glink, 0x107U) == 1U && UkeAdspGlinkObserveFatal(&glink, 0x107U) == 0U,
+          "SMP2P fatal wins over stale READY and is latched only once");
+    CHECK(glink.Fatal && UkeAdspGlinkGetUpMask(&glink) == 0U && !(gChUpMask & (1U << TEST_FASTRPC)) &&
+          !ch->RemoteIntents[0].InUse && ch->LocalIntents[0].State == UKE_ADSP_INTENT_UNPOSTED,
+          "fatal invalidates channels and all protocol credits");
+    CHECK(UkeAdspGlinkPollRx(&glink) == UKE_ADSP_ERR_LINK_LOST &&
+          UkeAdspGlinkTrySend(&glink, TEST_FASTRPC, request, sizeof(request)) == UKE_ADSP_ERR_LINK_LOST &&
+          glink.TxMsgs == txCount, "fatal terminates retries without transmitting more commands");
+}
+
 int main(void)
 {
     CHECK(UkeIpccLpassWaitMs(0, 0, 1) == 2U, "IRQ subscription keeps boot cadence");
-    CHECK(UkeIpccLpassWaitMs(1, 1, 1) == 5U, "active FastRPC keeps short cadence");
-    CHECK(UkeIpccLpassWaitMs(1, 0, 1) == 0U, "available provider parks idle worker");
+    CHECK(UkeIpccLpassWaitMs(1, 1, 1) == 5U, "resident FastRPC listener or QRTR/GLINK waiter keeps short cadence");
+    CHECK(UkeIpccLpassWaitMs(1, 1, 0) == 5U, "active callers keep cadence when provider goes offline");
+    CHECK(UkeIpccLpassWaitMs(1, 0, 1) == 25U, "online idle keepalive remains bounded");
     CHECK(UkeIpccLpassWaitMs(1, 0, 0) == 50U, "provider disappearance resumes safe polling");
 
     TestRealMdtFiles();
@@ -762,6 +912,7 @@ int main(void)
     TestFastRpcConcurrentListener();
     TestP1W2Hardening();
     TestP3W2Maturation();
+    TestGlinkProgressAndFatal();
     if (gFail == 0) {
         printf("UKE_ADSP_HOST_TEST=PASS (%d assertions passed)\n", gPass);
         return 0;
