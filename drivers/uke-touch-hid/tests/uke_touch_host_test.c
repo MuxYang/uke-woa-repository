@@ -62,6 +62,88 @@ static void BuildValidThpFrame(uke_u8 frame[UKE_TOUCH_THP_FRAME_SIZE], uke_u16 c
     WriteLe16(h + 20, (uke_u16)((0x10000U - (sum & 0xFFFFU)) & 0xFFFFU));
 }
 
+static void AddBroadContact(uke_u8 frame[UKE_TOUCH_THP_FRAME_SIZE], uke_i32 row, uke_i32 col)
+{
+    uke_u8 *h = frame + UKE_TOUCH_THP_HDR_OFFSET;
+    uke_u32 sum = (uke_u32)(h[4] | ((uke_u16)h[5] << 8));
+    uke_u32 off;
+    uke_i32 r, c;
+    /* Two nearby peaks joined by a broad footprint. Each peak basin is
+     * smaller than the old 60-node threshold. */
+    for (r = row - 2; r <= row + 2; ++r) {
+        for (c = col - 3; c <= col + 3; ++c) {
+            uke_i32 y = r - row;
+            uke_i32 x = c - col;
+            uke_i32 z = x < 0 ? x + 2 : x - 2;
+            if (c >= 0) {
+                WriteLe16(h + 64 + 2 * (r * (uke_i32)UKE_TOUCH_COLS + c),
+                          (uke_u16)(500 - 45 * y * y - 45 * z * z));
+            }
+        }
+    }
+    for (off = 2U; off < 0x4BFU * 4U; off += 2U) {
+        sum += (uke_u16)(h[20U + off] | ((uke_u16)h[21U + off] << 8));
+    }
+    WriteLe16(h + 20, (uke_u16)(0x10000U - (sum & 0xFFFFU)));
+}
+
+static void TestPalmCancellationAndSlotBudget(void)
+{
+    static UKE_TOUCH_TRACK_CORE core;
+    uke_u8 frame[UKE_TOUCH_THP_FRAME_SIZE], report[UKE_TOUCH_INPUT_REPORT_LEN];
+    UKE_TOUCH_CONTACT finger[10], palm[10], emitted[10], full[10];
+    uke_u32 count, n, i;
+
+    UkeTouchTrackCoreReset(&core, 0U, 1U);
+    BuildValidThpFrame(frame, 1U, 0);
+    CHECK(UkeTouchTrackProcessThp(&core, frame, finger, 10, &count) && count == 0);
+    BuildValidThpFrame(frame, 2U, 500);
+    CHECK(UkeTouchTrackProcessThp(&core, frame, finger, 10, &count) && count == 0);
+    BuildValidThpFrame(frame, 3U, 500);
+    CHECK(UkeTouchTrackProcessThp(&core, frame, finger, 10, &count) && count == 1);
+    CHECK(finger[0].Confidence == 1 && finger[0].Width != 0 && finger[0].Height != 0);
+
+    BuildValidThpFrame(frame, 4U, 0);
+    AddBroadContact(frame, 10, 30);
+    CHECK(UkeTouchTrackProcessThp(&core, frame, palm, 10, &count) && count == 1);
+    CHECK(palm[0].Confidence == 0 && palm[0].TipSwitch == 1);
+    CHECK(palm[0].ContactId == finger[0].ContactId);
+    CHECK(palm[0].X == finger[0].X && palm[0].Y == finger[0].Y);
+    UkeTouchBuildInputReport(palm, count, 10U, report);
+    CHECK(report[1] == 3 && report[7] != 0 && report[9] != 0);
+    CHECK(UkeTouchTrackProcessThp(&core, frame, finger, 10, &count) && count == 0);
+    UkeTouchMergeLiftContacts(palm, 1, NULL, 0, emitted, 10, &n);
+    CHECK(n == 1 && emitted[0].TipSwitch == 0 && emitted[0].Confidence == 0);
+    CHECK(emitted[0].Width == 0 && emitted[0].Height == 0);
+    CHECK(emitted[0].X == palm[0].X && emitted[0].Y == palm[0].Y);
+
+    UkeTouchTrackClearSlots(&core);
+    CHECK(core.HaveReference == 1);
+    BuildValidThpFrame(frame, 5U, 0);
+    AddBroadContact(frame, 14, 2);
+    CHECK(UkeTouchTrackProcessThp(&core, frame, finger, 10, &count) && count == 0);
+    CHECK(UkeTouchTrackProcessThp(&core, frame, finger, 10, &count) && count == 0);
+
+    /* A strong separate finger survives alongside a broader, weaker palm. */
+    BuildValidThpFrame(frame, 6U, 750);
+    AddBroadContact(frame, 10, 36);
+    CHECK(UkeTouchTrackProcessThp(&core, frame, finger, 10, &count) && count == 0);
+    CHECK(UkeTouchTrackProcessThp(&core, frame, finger, 10, &count) && count == 1);
+    CHECK(finger[0].Confidence == 1 && finger[0].Width <= 157U && finger[0].Height <= 157U);
+
+    for (i = 0; i < 10; ++i) {
+        full[i] = (UKE_TOUCH_CONTACT){1, (uke_u8)(i + 20), 100, 100, 118, 118, 1};
+        finger[i] = (UKE_TOUCH_CONTACT){1, (uke_u8)i, 100, 100, 118, 118, 1};
+    }
+    full[9] = finger[9];
+    full[9].Confidence = 0;
+    UkeTouchMergeLiftContacts(finger, 10, full, 10, emitted, 10, &n);
+    CHECK(n == 10 && emitted[9].TipSwitch == 1 && emitted[9].Confidence == 0);
+    for (i = 0; i < 9; ++i) {
+        CHECK(emitted[i].ContactId == i && emitted[i].TipSwitch == 0 && emitted[i].Confidence == 1);
+    }
+}
+
 int main(void)
 {
     uke_u8 cmd[3] = {0};
@@ -96,7 +178,8 @@ int main(void)
 
     /* 0. 10-contact HID Report Descriptor invariants */
     CHECK(sizeof(g_UkeTouchHidDescriptor) == UKE_TOUCH_HID_DESC_LEN);
-    CHECK(UKE_TOUCH_HID_DESC_LEN == 785U);
+    CHECK(UKE_TOUCH_HID_DESC_LEN == 1045U);
+    CHECK(g_UkeTouchHidDescriptor[UKE_TOUCH_HID_DESC_LEN - 1U] == 0xC0U);
     CHECK(g_UkeTouchHidDescriptor[6] == 0x85U && g_UkeTouchHidDescriptor[7] == 0x01U);
     CHECK(g_UkeTouchHidDescriptor[UKE_TOUCH_HID_DESC_LEN - 1U] == 0xC0U);
 
@@ -188,24 +271,27 @@ int main(void)
     CHECK(contacts[0].Y > 5400U && contacts[0].Y < 5800U);
 
     UkeTouchBuildInputReport(contacts, cCount, 1234U, rep);
-    CHECK(rep[0] == 0x01U && rep[1] == 0x03U && rep[61] == 1U);
+    CHECK(rep[0] == 0x01U && rep[1] == 0x07U && rep[UKE_TOUCH_CONTACT_COUNT_OFFSET] == 1U);
 
     for (i = 0U; i < UKE_TOUCH_MAX_CONTACTS; ++i) {
         tenContacts[i].TipSwitch = 1U;
+        tenContacts[i].Confidence = 1U;
+        tenContacts[i].Width = 118U;
+        tenContacts[i].Height = 157U;
         tenContacts[i].ContactId = (uke_u8)i;
         tenContacts[i].X = (uke_u16)(1000U + (i * 500U));
         tenContacts[i].Y = (uke_u16)(2000U + (i * 300U));
     }
     UkeTouchBuildInputReport(tenContacts, UKE_TOUCH_MAX_CONTACTS, 0xABCDU, rep);
-    CHECK(rep[0] == 0x01U && rep[61] == 10U && rep[62] == 0xCDU && rep[63] == 0xABU);
-    CHECK(rep[1 + (9U * 6U) + 0U] == 0x03U);
-    CHECK(rep[1 + (9U * 6U) + 1U] == 9U);
-    CHECK((uke_u16)(rep[1 + (9U * 6U) + 2U] | ((uke_u16)rep[1 + (9U * 6U) + 3U] << 8)) == 5500U);
-    CHECK((uke_u16)(rep[1 + (9U * 6U) + 4U] | ((uke_u16)rep[1 + (9U * 6U) + 5U] << 8)) == 4700U);
+    CHECK(rep[0] == 0x01U && rep[UKE_TOUCH_CONTACT_COUNT_OFFSET] == 10U && rep[UKE_TOUCH_CONTACT_COUNT_OFFSET + 1U] == 0xCDU && rep[UKE_TOUCH_CONTACT_COUNT_OFFSET + 2U] == 0xABU);
+    CHECK(rep[1 + (9U * UKE_TOUCH_CONTACT_REPORT_LEN) + 0U] == 0x07U);
+    CHECK(rep[1 + (9U * UKE_TOUCH_CONTACT_REPORT_LEN) + 1U] == 9U);
+    CHECK((uke_u16)(rep[1 + (9U * UKE_TOUCH_CONTACT_REPORT_LEN) + 2U] | ((uke_u16)rep[1 + (9U * UKE_TOUCH_CONTACT_REPORT_LEN) + 3U] << 8)) == 5500U);
+    CHECK((uke_u16)(rep[1 + (9U * UKE_TOUCH_CONTACT_REPORT_LEN) + 4U] | ((uke_u16)rep[1 + (9U * UKE_TOUCH_CONTACT_REPORT_LEN) + 5U] << 8)) == 4700U);
 
     /* NULL contacts must emit 0 contacts rather than empty slots with ContactCount > 0 */
     UkeTouchBuildInputReport(NULL, 4U, 0x1122U, rep);
-    CHECK(rep[0] == 0x01U && rep[1] == 0U && rep[61] == 0U && rep[62] == 0x22U && rep[63] == 0x11U);
+    CHECK(rep[0] == 0x01U && rep[1] == 0U && rep[UKE_TOUCH_CONTACT_COUNT_OFFSET] == 0U && rep[UKE_TOUCH_CONTACT_COUNT_OFFSET + 1U] == 0x22U && rep[UKE_TOUCH_CONTACT_COUNT_OFFSET + 2U] == 0x11U);
 
     /* 8. Real O82 CSOT & TM firmware partition parser + ILM/DLM CRC-32 */
     {
@@ -280,11 +366,11 @@ int main(void)
         /* 10. Explicit TipSwitch=0 lift packet merge for Windows Multi-Touch HID */
         {
             UKE_TOUCH_CONTACT prev[2] = {
-                { 1U, 0U, 12000U, 8000U },
-                { 1U, 1U, 20000U, 9000U }
+                { 1U, 0U, 12000U, 8000U, 118U, 157U, 1U },
+                { 1U, 1U, 20000U, 9000U, 118U, 157U, 1U }
             };
             UKE_TOUCH_CONTACT curr[1] = {
-                { 1U, 1U, 20100U, 9050U }
+                { 1U, 1U, 20100U, 9050U, 118U, 157U, 1U }
             };
             UKE_TOUCH_CONTACT emit[UKE_TOUCH_MAX_CONTACTS];
             uke_u8 liftReport[UKE_TOUCH_INPUT_REPORT_LEN];
@@ -293,8 +379,8 @@ int main(void)
             /* Contact 0 lifts while contact 1 stays down */
             UkeTouchMergeLiftContacts(prev, 2U, curr, 1U, emit, UKE_TOUCH_MAX_CONTACTS, &emitCount);
             CHECK(emitCount == 2U);
-            CHECK(emit[0].ContactId == 1U && emit[0].TipSwitch == 1U);
-            CHECK(emit[1].ContactId == 0U && emit[1].TipSwitch == 0U && emit[1].X == 12000U && emit[1].Y == 8000U);
+            CHECK(emit[1].ContactId == 1U && emit[1].TipSwitch == 1U);
+            CHECK(emit[0].ContactId == 0U && emit[0].TipSwitch == 0U && emit[0].X == 12000U && emit[0].Y == 8000U);
 
             /* Contact 1 lifts (currCount == 0) -> MUST emit 1 contact with TipSwitch=0 */
             UkeTouchMergeLiftContacts(curr, 1U, 0, 0U, emit, UKE_TOUCH_MAX_CONTACTS, &emitCount);
@@ -303,9 +389,9 @@ int main(void)
 
             UkeTouchBuildInputReport(emit, emitCount, 1234U, liftReport);
             CHECK(liftReport[0] == UKE_TOUCH_REPORT_ID_INPUT);
-            CHECK(liftReport[1] == 0x00U); /* TipSwitch=0, InRange=0 */
+            CHECK(liftReport[1] == 0x04U); /* TipSwitch=0, InRange=0, Confidence=1 */
             CHECK(liftReport[2] == 1U);    /* ContactId=1 */
-            CHECK(liftReport[61] == 1U);   /* ContactCount=1 */
+            CHECK(liftReport[UKE_TOUCH_CONTACT_COUNT_OFFSET] == 1U);   /* ContactCount=1 */
         }
     }
 
@@ -845,7 +931,7 @@ int main(void)
         CHECK(UkeTouchPalmRejectActive(deadline, deadline) == 0);
         CHECK(UkeTouchPalmRejectActive(1000000ULL, 0ULL) == 0);
         CHECK(UkeTouchComputePalmRejectDeadline(1000000ULL, 1U, 5000U) == 1000000ULL + 10000000ULL);
-        CHECK(UkeTouchComputePalmRejectDeadline(1000000ULL, 0U, 5000U) == 1000000ULL + 2500000ULL);
+        CHECK(UkeTouchComputePalmRejectDeadline(1000000ULL, 0U, 5000U) == 1000000ULL + 3000000ULL);
 
         BuildValidThpFrame(handRaw, 400U, 0);
         handRaw[UKE_TOUCH_PEN_FRAME_SUBTYPE_OFFSET] = UKE_TOUCH_PEN_SUBTYPE_HAND;
@@ -981,6 +1067,7 @@ int main(void)
     CHECK(UkeTouchPenCaptureNotice(1, 1) == UKE_TOUCH_PEN_NOTIFY_HAND);
     CHECK(UkeTouchPenCaptureNotice(1, 0) == UKE_TOUCH_PEN_NOTIFY_OTHER);
     CHECK(UkeTouchPenCaptureNotice(0, 1) == UKE_TOUCH_PEN_NOTIFY_INVALID);
+    TestPalmCancellationAndSlotBudget();
     printf("UKE_TOUCH_HID_HOST_TEST=PASS (%u assertions)\n", g_UkeTouchChecks);
     return 0;
 }

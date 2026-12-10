@@ -161,6 +161,17 @@ void CompleteSuccessfulPair(AutoPairCore* core, std::int64_t pairResultMs,
     (void)d;
 }
 
+void TestPairedSightingDoesNotStartAnotherPair() {
+    CoreConfig config;
+    config.identity = DefaultIdentity();
+    AutoPairCore core(config);
+    CHECK(BeginFirstPair(&core, 100, 110).action == Action::Pair);
+    CompleteSuccessfulPair(&core, 120, 130);
+    CHECK(core.phase() == Phase::Paired);
+    CHECK(core.OnAdvertisement(PenAd(140)).action != Action::Pair);
+    CHECK(core.OnAdvertisement(PenAd(150)).action != Action::Pair);
+}
+
 void TestAddressParsing() {
     std::uint64_t value = 0;
 
@@ -1029,6 +1040,7 @@ int main() {
     TestAdvertisementMatchingEvidence();
     TestPresenceMatching();
     TestInitialSightingAndPairFlow();
+    TestPairedSightingDoesNotStartAnotherPair();
     TestAlreadyPairedAndRecheck();
     TestRetainedBonds();
     TestProbeFailureAndTimeout();

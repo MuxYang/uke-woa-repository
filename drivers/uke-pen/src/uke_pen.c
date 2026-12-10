@@ -78,7 +78,10 @@ typedef struct _UKE_PEN_CTX {
     LONG TouchPenModeDesired;
     LONG TouchPenModeSynced;
     LONG TouchActiveDesired;
-    LONG TouchActiveSynced;
+    LONG TouchPenModeStatus;
+    LONG TouchActiveStatus;
+    LONG TouchActiveSyncs;
+    UKE_PEN_TOUCH_SYNC TouchActiveSync; /* protected by PanelWorkLock */
 
     /* Kernel panel source (PenPanelSource=1). */
     BOOLEAN PanelSourceEnabled;
@@ -95,6 +98,7 @@ typedef struct _UKE_PEN_CTX {
     PVOID PanelPnpRegistration;
     volatile LONG PanelPending;
     volatile LONG PanelNotifyCount;
+    volatile LONG TelemetryPending;
     ULONGLONG PanelNotifyNextPublish;
     volatile LONG64 PanelLastNotice;
     UKE_PEN_PANEL_POLL PanelPoll;
@@ -236,6 +240,21 @@ static VOID UkePenWriteTelemetry(PUKE_PEN_CTX ctx)
     RtlInitUnicodeString(&name, L"PenAuxReportsEmitted");
     (void)WdfRegistryAssignULong(key, &name,
                                  (ULONG)InterlockedCompareExchange(&ctx->AuxReportsEmitted, 0, 0));
+    RtlInitUnicodeString(&name, L"PenLastBodyCode");
+    (void)WdfRegistryAssignULong(key, &name, state.LastBodyCode);
+    RtlInitUnicodeString(&name, L"PenSqueezeModeEffective");
+    (void)WdfRegistryAssignULong(key, &name, state.SqueezeMode);
+    RtlInitUnicodeString(&name, L"PenDoubleTapModeEffective");
+    (void)WdfRegistryAssignULong(key, &name, state.DoubleTapMode);
+    RtlInitUnicodeString(&name, L"PenTouchModeStatus");
+    (void)WdfRegistryAssignULong(key, &name,
+                                 (ULONG)InterlockedCompareExchange(&ctx->TouchPenModeStatus, 0, 0));
+    RtlInitUnicodeString(&name, L"PenTouchActiveStatus");
+    (void)WdfRegistryAssignULong(key, &name,
+                                 (ULONG)InterlockedCompareExchange(&ctx->TouchActiveStatus, 0, 0));
+    RtlInitUnicodeString(&name, L"PenTouchActiveSyncs");
+    (void)WdfRegistryAssignULong(key, &name,
+                                 (ULONG)InterlockedCompareExchange(&ctx->TouchActiveSyncs, 0, 0));
     RtlInitUnicodeString(&name, L"PenBatteryPct");
     (void)WdfRegistryAssignULong(key, &name, (ULONG)state.BatteryPct);
     RtlInitUnicodeString(&name, L"PenEraserMode");
@@ -271,6 +290,7 @@ static VOID UkePenEmitAuxLocked(PUKE_PEN_CTX ctx)
         ctx->LastNtStatus = (LONG)VhfReadReportSubmit(ctx->Vhf, &packet);
         if (NT_SUCCESS((NTSTATUS)ctx->LastNtStatus)) {
             InterlockedIncrement(&ctx->AuxReportsEmitted);
+            InterlockedExchange(&ctx->TelemetryPending, 1);
         } else {
             ctx->State.ReportsDropped++;
         }
@@ -400,7 +420,7 @@ static BOOLEAN UkePenTryOpenInterface(PUKE_PEN_CTX ctx, PCWSTR symbolicLink)
     }
 
     RtlInitUnicodeString(&name, symbolicLink);
-    status = IoGetDeviceObjectPointer(&name, FILE_READ_DATA, &fileObject, &deviceObject);
+    status = IoGetDeviceObjectPointer(&name, FILE_READ_DATA | FILE_WRITE_DATA, &fileObject, &deviceObject);
     if (!NT_SUCCESS(status)) {
         return FALSE;
     }
@@ -414,6 +434,7 @@ static BOOLEAN UkePenTryOpenInterface(PUKE_PEN_CTX ctx, PCWSTR symbolicLink)
     }
 
     WDF_IO_TARGET_OPEN_PARAMS_INIT_EXISTING_DEVICE(&openParams, deviceObject);
+    openParams.TargetFileObject = fileObject;
     status = WdfIoTargetOpen(target, &openParams);
     if (!NT_SUCCESS(status)) {
         WdfObjectDelete(target);
@@ -459,8 +480,15 @@ static BOOLEAN UkePenTryOpenInterface(PUKE_PEN_CTX ctx, PCWSTR symbolicLink)
         ctx->TouchPenModeDesired = (ctx->State.BlePressureRawMax == UKE_PEN_PRESSURE_M80P_RAW_MAX)
             ? 1 : 3;
     }
-    ctx->TouchPenModeSynced = (LONG)info.PenSwitchState;
-    ctx->TouchActiveSynced = 0;
+    if ((info.Flags & (UKE_PEN_INFO_FLAG_PEN_ENABLE | UKE_PEN_INFO_FLAG_PEN_SWITCH_OK)) ==
+        (UKE_PEN_INFO_FLAG_PEN_ENABLE | UKE_PEN_INFO_FLAG_PEN_SWITCH_OK)) {
+        InterlockedExchange(&ctx->TouchPenModeSynced, (LONG)info.PenSwitchState);
+        InterlockedExchange(&ctx->TouchPenModeStatus, STATUS_SUCCESS);
+    } else {
+        InterlockedExchange(&ctx->TouchPenModeSynced, 0);
+        InterlockedExchange(&ctx->TouchPenModeStatus, STATUS_DEVICE_NOT_READY);
+    }
+    RtlZeroMemory(&ctx->TouchActiveSync, sizeof(ctx->TouchActiveSync));
     WdfSpinLockRelease(ctx->Lock);
     return TRUE;
 }
@@ -754,9 +782,14 @@ static VOID UkePenUnsubscribePanel(PUKE_PEN_CTX Ctx)
 static VOID UkePenSyncTouchStatePassive(PUKE_PEN_CTX ctx)
 {
     LONG desiredMode;
-    LONG desiredActive;
+    uke_u8 desiredActive;
+    NTSTATUS status;
+    uke_u64 now;
 
     if (ctx == NULL || ctx->PanelTarget == NULL || ctx->Stopping) {
+        if (ctx != NULL) {
+            RtlZeroMemory(&ctx->TouchActiveSync, sizeof(ctx->TouchActiveSync));
+        }
         return;
     }
 
@@ -769,26 +802,33 @@ static VOID UkePenSyncTouchStatePassive(PUKE_PEN_CTX ctx)
         req.Version = UKE_TOUCH_PEN_ABI_VERSION;
         req.Enable = 1U;
         req.SwitchState = (UINT32)desiredMode;
-        if (NT_SUCCESS(UkePenSendPanelInputIoctl(ctx->PanelTarget,
-                                                 IOCTL_UKE_TOUCH_SET_PEN_MODE,
-                                                 &req, (ULONG)sizeof(req)))) {
+        status = UkePenSendPanelInputIoctl(ctx->PanelTarget, IOCTL_UKE_TOUCH_SET_PEN_MODE,
+                                          &req, (ULONG)sizeof(req));
+        InterlockedExchange(&ctx->TouchPenModeStatus, status);
+        if (NT_SUCCESS(status)) {
             InterlockedExchange(&ctx->TouchPenModeSynced, desiredMode);
         }
     }
 
-    desiredActive = InterlockedCompareExchange(&ctx->TouchActiveDesired, 0, 0);
-    if (desiredActive != InterlockedCompareExchange(&ctx->TouchActiveSynced, 0, 0)) {
+    desiredActive = (InterlockedCompareExchange(&ctx->TouchActiveDesired, 0, 0) != 0) ? 1U : 0U;
+    now = (uke_u64)UkePenNow();
+    if (UkePenTouchSyncDue(&ctx->TouchActiveSync, desiredActive, now)) {
         UKE_TOUCH_PEN_ACTIVE_REQ activeReq;
         RtlZeroMemory(&activeReq, sizeof(activeReq));
         activeReq.Size = (UINT32)sizeof(activeReq);
         activeReq.Version = UKE_TOUCH_PEN_ABI_VERSION;
-        activeReq.PenInRange = (desiredActive != 0) ? 1U : 0U;
-        activeReq.HoldMs = 150U;
-        if (NT_SUCCESS(UkePenSendPanelInputIoctl(ctx->PanelTarget,
-                                                 IOCTL_UKE_TOUCH_SET_PEN_ACTIVE,
-                                                 &activeReq, (ULONG)sizeof(activeReq)))) {
-            InterlockedExchange(&ctx->TouchActiveSynced, desiredActive);
+        activeReq.PenInRange = desiredActive;
+        activeReq.HoldMs = desiredActive ? UKE_TOUCH_PEN_ACTIVE_HOLD_MS : UKE_TOUCH_PEN_RELEASE_GRACE_MS;
+        status = UkePenSendPanelInputIoctl(ctx->PanelTarget, IOCTL_UKE_TOUCH_SET_PEN_ACTIVE,
+                                          &activeReq, (ULONG)sizeof(activeReq));
+        if (InterlockedExchange(&ctx->TouchActiveStatus, status) != status ||
+            desiredActive != ctx->TouchActiveSync.LastAttemptInRange) {
+            InterlockedExchange(&ctx->TelemetryPending, 1);
         }
+        if (NT_SUCCESS(status)) {
+            InterlockedIncrement(&ctx->TouchActiveSyncs);
+        }
+        UkePenTouchSyncComplete(&ctx->TouchActiveSync, desiredActive, NT_SUCCESS(status), now);
     }
 }
 
@@ -872,6 +912,7 @@ static VOID UkePenPollWorkItemCb(WDFWORKITEM WorkItem)
     PUKE_PEN_CTX ctx = UkePenGetCtx(WdfWorkItemGetParentObject(WorkItem));
     UKE_PEN_REPORT report;
     LONGLONG now;
+    uke_u64 deadline = 0U;
 
     if (ctx == NULL || InterlockedCompareExchange(&ctx->DeviceReady, 0, 0) == 0) {
         return;
@@ -883,16 +924,11 @@ static VOID UkePenPollWorkItemCb(WDFWORKITEM WorkItem)
         /* Subscribe before the initial read; a concurrent sequence update queues another read. */
         ctx->PanelNextOpenTime = 0;
         UkePenPanelPollBody(ctx);
-        if (KeQueryInterruptTime() >= ctx->PanelNotifyNextPublish) {
-            ctx->PanelNotifyNextPublish = KeQueryInterruptTime() + 10000000ULL;
-            UkePenWriteTelemetry(ctx);
-        }
     }
 
     now = UkePenNow();
     WdfSpinLockAcquire(ctx->Lock);
     if (!ctx->Stopping) {
-        uke_u64 deadline;
         uke_u32 stale = ctx->PanelPoll.StaleReleases;
         RtlZeroMemory(&report, sizeof(report));
         (void)UkePenPanelPollAge(&ctx->State, &ctx->PanelPoll, (uke_u64)now, &report);
@@ -904,18 +940,34 @@ static VOID UkePenPollWorkItemCb(WDFWORKITEM WorkItem)
         (void)UkePenTick(&ctx->State, (uke_u64)now, &report);
         UkePenEmitLocked(ctx, &report);
         deadline = UkePenNextDeadline(&ctx->State);
+        ctx->TimerTicks++;
+    }
+    WdfSpinLockRelease(ctx->Lock);
+
+    if (ctx->PanelSourceEnabled) {
+        UkePenSyncTouchStatePassive(ctx);
+        if (ctx->TouchActiveSync.NextAttempt != 0U &&
+            (deadline == 0U || ctx->TouchActiveSync.NextAttempt < deadline)) {
+            deadline = ctx->TouchActiveSync.NextAttempt;
+        }
+    }
+    if (InterlockedExchange(&ctx->TelemetryPending, 0) != 0 ||
+        KeQueryInterruptTime() >= ctx->PanelNotifyNextPublish) {
+        ctx->PanelNotifyNextPublish = KeQueryInterruptTime() + 10000000ULL;
+        UkePenWriteTelemetry(ctx);
+    }
+
+    now = UkePenNow();
+    WdfSpinLockAcquire(ctx->Lock);
+    if (!ctx->Stopping) {
         if (deadline != 0U) {
             (void)WdfTimerStart(ctx->Timer, deadline > (uke_u64)now ?
                                 -(LONGLONG)(deadline - (uke_u64)now) : -1LL);
         } else {
             (void)WdfTimerStop(ctx->Timer, FALSE);
         }
-        ctx->TimerTicks++;
     }
     WdfSpinLockRelease(ctx->Lock);
-    if (ctx->PanelSourceEnabled) {
-        UkePenSyncTouchStatePassive(ctx);
-    }
     WdfWaitLockRelease(ctx->PanelWorkLock);
 }
 
@@ -1017,6 +1069,9 @@ static VOID EvtIoSubmit(PUKE_PEN_CTX ctx, WDFREQUEST Request, size_t InputBuffer
             status = STATUS_INVALID_PARAMETER;
             break;
         }
+        if (submit->BleReportId == UKE_PEN_BLE_ID_BODY) {
+            InterlockedExchange(&ctx->TelemetryPending, 1);
+        }
         UkePenBuildReport(&ctx->State, (uke_u64)now, &report);
         break;
     case UKE_PEN_SUBMIT_DISCONNECT:
@@ -1024,10 +1079,12 @@ static VOID EvtIoSubmit(PUKE_PEN_CTX ctx, WDFREQUEST Request, size_t InputBuffer
         break;
     case UKE_PEN_SUBMIT_CONNECTED:
         if (submit->Reserved == UKE_PEN_MODEL_M80P) {
+            ctx->State.BleModel = UKE_PEN_MODEL_M80P;
             UkePenSetBlePressureMax(&ctx->State, (uke_u16)UKE_PEN_PRESSURE_M80P_RAW_MAX);
             ctx->HandConfig.model = UKE_PEN_MODEL_M80P;
             InterlockedExchange(&ctx->TouchPenModeDesired, 1);
         } else if (submit->Reserved == UKE_PEN_MODEL_P81C) {
+            ctx->State.BleModel = UKE_PEN_MODEL_P81C;
             UkePenSetBlePressureMax(&ctx->State, (uke_u16)UKE_PEN_PRESSURE_P81C_RAW_MAX);
             ctx->HandConfig.model = UKE_PEN_MODEL_P81C;
             InterlockedExchange(&ctx->TouchPenModeDesired, 3);
@@ -1100,8 +1157,19 @@ static VOID EvtIoGetStatus(PUKE_PEN_CTX ctx, WDFREQUEST Request, size_t OutputBu
 
 static VOID EvtIoReset(PUKE_PEN_CTX ctx, WDFREQUEST Request)
 {
+    uke_u8 doubleTap, slide, haptics, twist, squeeze, model;
     WdfSpinLockAcquire(ctx->Lock);
+    doubleTap = ctx->State.DoubleTapMode;
+    slide = ctx->State.SlideMode;
+    haptics = ctx->State.HapticsEnabled;
+    twist = ctx->State.TwistMode;
+    squeeze = ctx->State.SqueezeMode;
+    model = ctx->State.BleModel;
     UkePenReset(&ctx->State);
+    UkePenSetConfig(&ctx->State, doubleTap, slide, haptics, twist);
+    UkePenSetSqueezeMode(&ctx->State, squeeze);
+    ctx->State.BleModel = model;
+    InterlockedExchange(&ctx->TouchActiveDesired, 0);
     WdfSpinLockRelease(ctx->Lock);
     WdfWorkItemEnqueue(ctx->PollWorkItem);
     WdfRequestComplete(Request, STATUS_SUCCESS);
@@ -1225,8 +1293,13 @@ static VOID EvtIoSetConfig(PUKE_PEN_CTX ctx, WDFREQUEST Request, size_t InputBuf
     now = UkePenNow();
     RtlZeroMemory(&report, sizeof(report));
     WdfSpinLockAcquire(ctx->Lock);
-    UkePenSetConfig(&ctx->State, cfg->DoubleTapMode, cfg->SlideMode,
+    UkePenSetConfig(&ctx->State,
+                    (cfg->ConfigFlags & UKE_PEN_CONFIG_KEEP_DOUBLE_TAP) != 0U
+                    ? ctx->State.DoubleTapMode : cfg->DoubleTapMode, cfg->SlideMode,
                     cfg->HapticsEnabled, cfg->TwistMode);
+    if ((cfg->ConfigFlags & UKE_PEN_CONFIG_SET_SQUEEZE_MODE) != 0U) {
+        UkePenSetSqueezeMode(&ctx->State, cfg->SqueezeMode);
+    }
     UkePenBuildReport(&ctx->State, (uke_u64)now, &report);
     UkePenEmitLocked(ctx, &report);
     WdfSpinLockRelease(ctx->Lock);
@@ -1435,12 +1508,16 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
                        (UkePenReadRegistryUlong(ctx, L"PenOnsetWait", 1U) != 0U) ? 1U : 0U);
     UkePenSetConfig(&ctx->State,
                     (uke_u8)UkePenReadRegistryUlong(ctx, L"PenDoubleTapMode",
-                                                    UKE_PEN_DOUBLE_TAP_ERASER),
+                                                    UKE_PEN_DOUBLE_TAP_SHORTCUT),
                     (uke_u8)UkePenReadRegistryUlong(ctx, L"PenSlideMode",
                                                     UKE_PEN_SLIDE_RADIAL),
                     (uke_u8)UkePenReadRegistryUlong(ctx, L"PenHapticsEnabled", 1U),
                     (uke_u8)UkePenReadRegistryUlong(ctx, L"PenTwistMode",
                                                     UKE_PEN_TWIST_DEFAULT));
+    UkePenSetSqueezeMode(&ctx->State,
+                        (uke_u8)UkePenReadRegistryUlong(ctx, L"PenSqueezeMode", UKE_PEN_SQUEEZE_SHORTCUT));
+    ctx->TouchPenModeStatus = STATUS_DEVICE_NOT_READY;
+    ctx->TouchActiveStatus = STATUS_DEVICE_NOT_READY;
 
     status = WdfDeviceCreateDeviceInterface(device, &GUID_DEVINTERFACE_UKE_PEN, NULL);
     if (!NT_SUCCESS(status)) {
@@ -1530,6 +1607,9 @@ static NTSTATUS EvtDeviceD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE TargetS
     WdfSpinLockAcquire(ctx->Lock);
     ctx->Stopping = TRUE;
     ctx->HandWasPresent = FALSE;
+    UkePenCancelSqueeze(&ctx->State);
+    ctx->State.LastBodyCode = 0U;
+    InterlockedExchange(&ctx->TouchActiveDesired, 0);
     InterlockedExchange(&ctx->DeviceReady, 0);
     UkePenPanelPollReset(&ctx->PanelPoll);
     WdfSpinLockRelease(ctx->Lock);
@@ -1564,6 +1644,7 @@ static NTSTATUS EvtDeviceD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Previo
     InterlockedExchange(&ctx->PanelPending, 0);
     InterlockedExchange64(&ctx->PanelLastNotice, 0);
     ctx->PanelNextOpenTime = 0;
+    RtlZeroMemory(&ctx->TouchActiveSync, sizeof(ctx->TouchActiveSync));
     if (ctx->HapticWaitQueue != NULL) {
         WdfIoQueueStart(ctx->HapticWaitQueue);
     }

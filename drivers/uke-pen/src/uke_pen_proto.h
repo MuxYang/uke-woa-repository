@@ -99,6 +99,8 @@ typedef int64_t  uke_i64;
 #define UKE_PEN_HAPTIC_COOLDOWN        (60ULL * UKE_PEN_MS)
 #define UKE_PEN_HAPTIC_EXPIRE          (125ULL * UKE_PEN_MS)
 #define UKE_PEN_SQUEEZE_TIMEOUT        (5000ULL * UKE_PEN_MS)
+#define UKE_PEN_SQUEEZE_HOLD           (500ULL * UKE_PEN_MS)
+#define UKE_PEN_TOUCH_RENEW_INTERVAL   (75ULL * UKE_PEN_MS)
 #define UKE_PEN_BLE_HISTORY_CAP        32U
 #define UKE_PEN_AUX_QUEUE_CAP          16U
 #define UKE_PEN_HAPTIC_QUEUE_CAP       8U
@@ -138,6 +140,11 @@ typedef int64_t  uke_i64;
 #define UKE_PEN_DOUBLE_TAP_ERASER     0U
 #define UKE_PEN_DOUBLE_TAP_SECONDARY  1U
 #define UKE_PEN_DOUBLE_TAP_DISABLED   2U
+#define UKE_PEN_DOUBLE_TAP_SHORTCUT   3U
+
+#define UKE_PEN_SQUEEZE_BARREL        0U
+#define UKE_PEN_SQUEEZE_SHORTCUT      1U
+#define UKE_PEN_HAPTIC_DOUBLE_TAP     0x17U /* Reserved internal bridge tag. */
 
 #define UKE_PEN_SLIDE_RADIAL          0U
 #define UKE_PEN_SLIDE_ZOOM            1U
@@ -153,6 +160,16 @@ typedef struct _UKE_PEN_AUX_REPORT {
     uke_u8 Data[UKE_PEN_KEY_REPORT_LEN];
     uke_u8 Len;
 } UKE_PEN_AUX_REPORT;
+
+/* Active pen suppression is a renewable lease at the touch driver. */
+typedef struct _UKE_PEN_TOUCH_SYNC {
+    uke_u64 NextAttempt;
+    uke_u8 LastAttemptInRange;
+    uke_u8 SyncedInRange;
+} UKE_PEN_TOUCH_SYNC;
+
+int UkePenTouchSyncDue(const UKE_PEN_TOUCH_SYNC *sync, uke_u8 inRange, uke_u64 now);
+void UkePenTouchSyncComplete(UKE_PEN_TOUCH_SYNC *sync, uke_u8 inRange, int success, uke_u64 now);
 
 /* Coalesced outgoing FE11 haptic request for ProRadio/FE11 sender. */
 typedef struct _UKE_PEN_HAPTIC_ITEM {
@@ -235,6 +252,11 @@ typedef struct _UKE_PEN_STATE {
 
     /* Gesture state & configuration. */
     uke_u8  SqueezeDown;
+    /* Use existing alignment padding to preserve the GET_STATUS ABI. */
+    uke_u8  SqueezeMode;
+    uke_u8  SqueezeHoldSent;
+    uke_u8  LastBodyCode;
+    uke_u8  BleModel;
     uke_u64 SqueezePressTime;
     uke_u8  EraserMode;
     uke_u8  SecondaryBarrel;
@@ -415,6 +437,8 @@ void UkePenSetConfig(
     uke_u8 hapticsEnabled,
     uke_u8 twistMode
 );
+void UkePenSetSqueezeMode(UKE_PEN_STATE *state, uke_u8 mode);
+void UkePenCancelSqueeze(UKE_PEN_STATE *state);
 uke_u16 UkePenConsumeBlePressure(UKE_PEN_STATE *state, uke_u64 now100ns);
 int UkePenAuxPop(UKE_PEN_STATE *state, UKE_PEN_AUX_REPORT *out);
 void UkePenPackKeyReport(uke_u8 modifiers, uke_u8 keycode, uke_u8 out[UKE_PEN_KEY_REPORT_LEN]);

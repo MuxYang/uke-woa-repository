@@ -138,6 +138,7 @@ typedef struct _UKE_TOUCH_CTX {
     BOOLEAN         PenModeApplied;
     uke_u32         PenModeAppliedState;
     UINT64          PenPalmRejectUntil100ns;
+    BOOLEAN         PenPalmSuppressing; /* protected by ReadLock */
     LONG            PenPalmSuppressedFrames;
     LONG            PenTornRetries;
     uke_u32         PenSwitchState;
@@ -1600,6 +1601,8 @@ static VOID UkeTouchReleaseActiveContacts(_In_ PUKE_TOUCH_CTX Ctx)
             pkt.reportId = UKE_TOUCH_REPORT_ID_INPUT;
             if (NT_SUCCESS(VhfReadReportSubmit(Ctx->VhfHandle, &pkt))) {
                 Ctx->HidReportsSent++;
+            } else {
+                return; /* retry the same lifts on the next frame */
             }
         }
     }
@@ -1618,6 +1621,17 @@ static VOID UkeTouchResetTrackingAndLift(_In_ PUKE_TOUCH_CTX Ctx)
         /* Pad 7 landscape: short axis (rows 0..39) is bottom-to-top -> InvertY = 1 */
         UkeTouchTrackCoreReset(Ctx->TrackCore, 0U, 1U);
     }
+    Ctx->PenPalmSuppressing = FALSE;
+}
+
+/* ReadLock excludes both a new touch report and a concurrent mode reset. */
+static VOID UkeTouchEnterPenSuppression(PUKE_TOUCH_CTX ctx)
+{
+    if (!ctx->PenPalmSuppressing) {
+        UkeTouchTrackClearSlots(ctx->TrackCore); /* retain the pre-pen reference */
+        ctx->PenPalmSuppressing = TRUE;
+    }
+    UkeTouchReleaseActiveContacts(ctx);
 }
 
 /* Restore the ordinary D0 probe independently of GPIO activity or the caller. */
@@ -1841,9 +1855,15 @@ static VOID EvtIoDeviceControl(
             } else {
                 UINT64 deadline = UkeTouchComputePalmRejectDeadline(
                     KeQueryInterruptTime(), req->PenInRange, req->HoldMs);
+                WdfWaitLockAcquire(ctx->ReadLock, NULL);
                 WdfSpinLockAcquire(ctx->PenLock);
                 ctx->PenPalmRejectUntil100ns = deadline;
                 WdfSpinLockRelease(ctx->PenLock);
+                if (ctx->PenPalmRejectEnabled &&
+                    InterlockedCompareExchange(&ctx->DeviceReady, 0, 0) != 0) {
+                    UkeTouchEnterPenSuppression(ctx);
+                }
+                WdfWaitLockRelease(ctx->ReadLock);
                 status = STATUS_SUCCESS;
             }
         }
@@ -1992,11 +2012,14 @@ static VOID EvtReadWorkItem(_In_ WDFWORKITEM WorkItem)
 
         if (palmRejectOn != FALSE &&
             UkeTouchPalmRejectActive(KeQueryInterruptTime(), palmDeadline) != 0) {
-            UkeTouchReleaseActiveContacts(ctx);
-            InterlockedIncrement(&ctx->PenPalmSuppressedFrames);
+            LONG suppressed;
+            UkeTouchEnterPenSuppression(ctx);
+            suppressed = InterlockedIncrement(&ctx->PenPalmSuppressedFrames);
             WdfWaitLockRelease(ctx->ReadLock);
+            UkeTouchMaybeScheduleTelemetry(ctx, suppressed == 1);
             return;
         }
+        ctx->PenPalmSuppressing = FALSE;
     }
 
     {
@@ -2079,13 +2102,16 @@ static VOID EvtReadWorkItem(_In_ WDFWORKITEM WorkItem)
                 pkt.reportBufferLen = UKE_TOUCH_INPUT_REPORT_LEN;
                 pkt.reportId = UKE_TOUCH_REPORT_ID_INPUT;
                 if (NT_SUCCESS(VhfReadReportSubmit(ctx->VhfHandle, &pkt))) {
+                    uke_u32 i;
                     ctx->HidReportsSent++;
+                    ctx->PrevContactCount = 0U;
+                    for (i = 0U; i < emitCount; ++i) {
+                        if (emitContacts[i].TipSwitch) {
+                            ctx->PrevContacts[ctx->PrevContactCount++] = emitContacts[i];
+                        }
+                    }
                 }
             }
-            if (count > 0U) {
-                RtlCopyMemory(ctx->PrevContacts, contacts, count * sizeof(UKE_TOUCH_CONTACT));
-            }
-            ctx->PrevContactCount = count;
             ctx->LastContactCount = count;
             if (count > 0U) {
                 ctx->ContactsTotal += count;
@@ -2490,6 +2516,7 @@ static NTSTATUS EvtDeviceD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_ST
         ctx->PenModeApplied = FALSE;
         ctx->PenModeAppliedState = 0U;
         ctx->PenPalmRejectUntil100ns = 0ULL;
+        ctx->PenPalmSuppressing = FALSE;
         WdfSpinLockRelease(ctx->PenLock);
     }
     WdfWaitLockRelease(ctx->ReadLock);

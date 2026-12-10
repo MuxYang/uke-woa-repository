@@ -68,6 +68,15 @@ int main(void)
         CHECK(act.Disposition == UKE_HIDFIX_FORWARD_BLE && act.ZeroUpstreamBody == 0U,
               "Report 2 not suppressed when target inactive");
 
+        const uke_u8 bodyCodes[] = {0x6E, 0x58, 0x61, 0x5B, 0x00};
+        for (unsigned int i = 0; i < sizeof(bodyCodes); ++i) {
+            r2[1] = bodyCodes[i];
+            UkeHidFixClassifyReadReport(UKE_PEN_MODEL_P81C, r2, sizeof(r2), 1U, &act);
+            CHECK(act.Disposition == UKE_HIDFIX_FORWARD_BLE && act.ZeroUpstreamBody == 1U &&
+                  act.ReportId == 2U && act.BodyLen == 1U && r2[1] == bodyCodes[i],
+                  "P81c keycode or zero release is routed unchanged before zeroing upstream");
+        }
+
         UkeHidFixClassifyReadReport(UKE_PEN_MODEL_P81C, r6, sizeof(r6), 1U, &act);
         CHECK(act.Disposition == UKE_HIDFIX_FORWARD_BLE && act.ReportId == 6U &&
               act.BodyLen == 20U && act.ZeroUpstreamBody == 0U,

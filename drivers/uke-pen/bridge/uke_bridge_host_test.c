@@ -46,6 +46,7 @@ static BOOL SimSubmitConnected(void *ctx, UCHAR connected, UCHAR penModel)
     }
     d->connectCalls++;
     d->lastModelSent = penModel;
+    d->proto.BleModel = penModel;
     if (penModel == UKE_PEN_MODEL_P81C) {
         UkePenSetBlePressureMax(&d->proto, UKE_PEN_PRESSURE_P81C_RAW_MAX);
     } else if (penModel == UKE_PEN_MODEL_M80P) {
@@ -257,6 +258,9 @@ static void TestSleepDisconnectReconnectAndPressureUnstick(void)
     CHECK(trk.linkUp && changed && drv.connectCalls == 3,
           "retry after driver reopen delivers SubmitConnected");
 
+    const uke_u8 squeeze = 0x6EU;
+    CHECK(UkePenBleAccept(&drv.proto, UKE_PEN_BLE_ID_BODY, &squeeze, 1U, drv.now100ns),
+          "old P81c session has a pending squeeze at disconnect");
     drv.failNextSubmit = 1;
     (void)UkeBridgeSyncLink(&trk, FALSE, UKE_PEN_MODEL_DEFAULT,
                             SimSubmitConnected, SimSubmitDisconnect, &drv, &changed);
@@ -274,6 +278,13 @@ static void TestSleepDisconnectReconnectAndPressureUnstick(void)
           "an acknowledged reset allows the next session to connect");
     CHECK(drv.proto.BleFifoCount == 0 && drv.proto.BleCurPressure == 0,
           "the new session starts with no retained pressure from the old pen");
+    CHECK(!drv.proto.SqueezeDown && drv.proto.AuxCount == 0U,
+          "the reconnect cannot deliver a hold from the old pen");
+    UKE_PEN_AUX_REPORT aux;
+    CHECK(UkePenBleAccept(&drv.proto, UKE_PEN_BLE_ID_BODY, &squeeze, 1U, drv.now100ns),
+          "0x6e is accepted from the newly connected M80p");
+    CHECK(UkePenAuxPop(&drv.proto, &aux) && aux.Data[2] == 0x6EU && !drv.proto.SqueezeDown,
+          "M80p 0x6e takes its shortcut path, independently of P81c squeeze");
 }
 
 static void TestSingleInstanceMutex(void)

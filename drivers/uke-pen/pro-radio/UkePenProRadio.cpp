@@ -16,6 +16,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include "../src/uke_pen_abi.h"
+#include "uke_pen_radio_proto.h"
 
 #if defined(_MSC_VER) && !defined(UKE_CONSOLE_BUILD)
 #pragma comment(linker, "/SUBSYSTEM:WINDOWS /ENTRY:mainCRTStartup")
@@ -29,6 +30,7 @@
 #include <winrt/Windows.Storage.Streams.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -38,6 +40,7 @@
 #include <cstring>
 #include <ctime>
 #include <cwctype>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -88,7 +91,10 @@ struct PenSettings {
     uint32_t hapticLevel       = 3; /* 0..5 (0=off, 1..5 strength) */
     uint32_t writeTexture      = 0; /* 0=off, 1=pencil, 2=eraser, 3=ballpoint, 4=fountain */
     uint32_t writeTextureLevel = 3; /* 1..5 */
-    uint32_t doubleTapMode     = UKE_PEN_DOUBLE_TAP_ERASER;
+    uint32_t doubleTapMode     = UKE_PEN_DOUBLE_TAP_SHORTCUT;
+    uint32_t squeezeMode       = UKE_PEN_SQUEEZE_SHORTCUT;
+    bool overrideDoubleTapMode = false;
+    bool overrideSqueezeMode   = false;
     uint32_t slideMode         = UKE_PEN_SLIDE_RADIAL;
     uint32_t twistMode         = UKE_PEN_TWIST_DEFAULT;
     uint32_t actProSqueeze     = PEN_ACT_UNDO;
@@ -194,11 +200,14 @@ static PenSettings LoadPenSettings()
     PenSettings s;
     HKEY hKey = nullptr;
     if (RegOpenKeyExW(HKEY_CURRENT_USER, kRegPenSettings, 0, KEY_READ, &hKey) == ERROR_SUCCESS) {
-        auto rd = [&](const wchar_t *name, uint32_t def, uint32_t maxV) -> uint32_t {
+        auto rd = [&](const wchar_t *name, uint32_t def, uint32_t maxV, bool *specified = nullptr) -> uint32_t {
             DWORD val = def, cb = sizeof(val);
-            if (RegQueryValueExW(hKey, name, nullptr, nullptr, (LPBYTE)&val, &cb) != ERROR_SUCCESS) {
+            DWORD type = 0;
+            if (RegQueryValueExW(hKey, name, nullptr, &type, (LPBYTE)&val, &cb) != ERROR_SUCCESS ||
+                type != REG_DWORD || cb != sizeof(val)) {
                 return def;
             }
+            if (specified) *specified = true;
             return std::min<uint32_t>(val, maxV);
         };
         s.mappingEnabled    = rd(L"MappingEnabled",    1, 1);
@@ -209,7 +218,10 @@ static PenSettings LoadPenSettings()
         s.hapticLevel       = rd(L"HapticLevel",       3, 5);
         s.writeTexture      = rd(L"WriteTexture",      0, 4);
         s.writeTextureLevel = std::max<uint32_t>(1, rd(L"WriteTextureLevel", 3, 5));
-        s.doubleTapMode     = rd(L"DoubleTapMode",     UKE_PEN_DOUBLE_TAP_ERASER, UKE_PEN_DOUBLE_TAP_DISABLED);
+        s.doubleTapMode     = rd(L"DoubleTapMode", UKE_PEN_DOUBLE_TAP_SHORTCUT,
+                                  UKE_PEN_DOUBLE_TAP_SHORTCUT, &s.overrideDoubleTapMode);
+        s.squeezeMode       = rd(L"SqueezeMode", UKE_PEN_SQUEEZE_SHORTCUT,
+                                  UKE_PEN_SQUEEZE_SHORTCUT, &s.overrideSqueezeMode);
         s.slideMode         = rd(L"SlideMode",         UKE_PEN_SLIDE_RADIAL,      UKE_PEN_SLIDE_DISABLED);
         s.twistMode         = rd(L"TwistMode",         UKE_PEN_TWIST_DEFAULT,     UKE_PEN_TWIST_IMU);
         s.actProSqueeze     = rd(L"ActProSqueeze",     PEN_ACT_UNDO,       PEN_ACT_PASSTHROUGH);
@@ -286,16 +298,21 @@ static uint8_t HapticLevelToStrength(uint32_t level)
     return kMap[std::min<uint32_t>(level, 5)];
 }
 
-static void SendHapticTick(uint8_t hapticType, const char *reason, bool force = false)
+enum class HapticDelivery { RateLimited, DoubleTap, Preview };
+
+static void SendHapticTick(uint8_t hapticType, const char *reason,
+                            HapticDelivery delivery = HapticDelivery::RateLimited)
 {
     PenSettings s = GetPenSettingsSnapshot();
     uint8_t strength = HapticLevelToStrength(s.hapticLevel);
-    if (!force && strength == 0) return;
-    if (force && strength == 0) strength = 128;
+    if (strength == 0) {
+        if (delivery != HapticDelivery::Preview) return;
+        strength = 128;
+    }
 
     uint64_t now = GetTickCount64();
     uint64_t prev = g_lastHapticMs.load();
-    if (!force && (now - prev < 140ULL)) return;
+    if (delivery == HapticDelivery::RateLimited && (now - prev < 140ULL)) return;
     g_lastHapticMs.store(now);
 
     GattCharacteristic ch{nullptr};
@@ -308,8 +325,9 @@ static void SendHapticTick(uint8_t hapticType, const char *reason, bool force = 
         /* OEM FE11 instant haptic tick: 5E 02 <type:1=sqzDn,2=sqzUp,3=dblTap,4=slide> <strength:0..255> */
         std::vector<uint8_t> tick = {0x5E, 0x02, hapticType, strength};
         std::lock_guard<std::mutex> ioLk(g_fe11IoMtx);
-        ch.WriteValueAsync(MakeBuffer(tick), GattWriteOption::WriteWithoutResponse).get();
-        Logf("fe11_haptic_tick reason=%s type=%u strength=%u", reason, hapticType, strength);
+        auto status = ch.WriteValueAsync(MakeBuffer(tick), GattWriteOption::WriteWithoutResponse).get();
+        Logf("fe11_haptic_tick reason=%s type=%u strength=%u status=%d",
+             reason, hapticType, strength, (int)status);
     } catch (...) {}
 }
 
@@ -355,6 +373,9 @@ static void SyncConfigToKernel(const PenSettings &s)
     cfg.SlideMode = (UCHAR)s.slideMode;
     cfg.HapticsEnabled = (s.hapticLevel > 0U) ? 1U : 0U;
     cfg.TwistMode = (UCHAR)s.twistMode;
+    if (!s.overrideDoubleTapMode) cfg.ConfigFlags |= UKE_PEN_CONFIG_KEEP_DOUBLE_TAP;
+    if (s.overrideSqueezeMode) cfg.ConfigFlags |= UKE_PEN_CONFIG_SET_SQUEEZE_MODE;
+    cfg.SqueezeMode = (UCHAR)s.squeezeMode;
     (void)SendPenKernelIoctl(IOCTL_UKE_PEN_SET_CONFIG, &cfg, (DWORD)sizeof(cfg));
 }
 
@@ -639,12 +660,11 @@ static const RadioStep kRadioSteps[] = {
     {0x61, 0}, {0x52, 1}, {0x00, 1}, {0x01, 2}, {0x02, 2}, {0x03, 3},
     {0x04, 1}, {0x30, 0}, {0x31, 0}, {0x32, 0},
     {0x04, 1}, {0x30, 0}, {0x31, 0}, {0x32, 0},
-    {0x33, 0}, {0x51, 0}, {0x5F, 1},
+    {0x33, 0}, {0x51, 0},
 };
 
 static std::vector<uint8_t> BuildRadioPacket(size_t step, const uint8_t slots[2],
-                                             const uint8_t hostAddr[6], uint32_t unixSec,
-                                             uint8_t doubleTapEnable)
+                                             const uint8_t hostAddr[6], uint32_t unixSec)
 {
     const uint8_t op = kRadioSteps[step].opcode;
     const unsigned cycle = (step >= 10) ? 1U : 0U;
@@ -657,10 +677,6 @@ static std::vector<uint8_t> BuildRadioPacket(size_t step, const uint8_t slots[2]
     case 0x51:
         out[1] = 1;
         out[2] = 1;
-        break;
-    case 0x5F:
-        out[1] = 1;
-        out[2] = doubleTapEnable ? 1 : 0;
         break;
     case 0x30: {
         static const uint8_t timing[] = {0xA0, 0x1E, 0x3E, 0x17, 0x1A, 0x04, 0x1A};
@@ -701,55 +717,82 @@ static std::vector<uint8_t> BuildRadioPacket(size_t step, const uint8_t slots[2]
     return out;
 }
 
-static bool SendFe11CmdWaitReply(
+enum class Fe11Result { WriteFailed, NoReply, Matched };
+
+struct Fe12Exchange {
+    std::mutex lock;
+    std::condition_variable ready;
+    bool pending = false;
+    uint8_t opcode = 0;
+    size_t minimumPayload = 0;
+    std::vector<uint8_t> notified;
+    std::array<std::vector<uint8_t>, 128> lastAccepted;
+};
+
+static Fe11Result SendFe11CmdWaitReply(
     GattCharacteristic &fe11,
     GattCharacteristic &fe12,
-    std::mutex &mtx,
-    std::condition_variable &cv,
-    std::vector<uint8_t> &reply,
-    bool &gotReply,
+    Fe12Exchange &exchange,
     const std::vector<uint8_t> &pkt,
     std::vector<uint8_t> &outReply,
-    int timeoutMs = 1200
+    int timeoutMs,
+    size_t minimumPayload = 0,
+    bool readFallback = true
 )
 {
     std::lock_guard<std::mutex> ioLk(g_fe11IoMtx);
+    const uint8_t opcode = pkt[0];
+    outReply.clear();
     {
-        std::lock_guard<std::mutex> lk(mtx);
-        reply.clear();
-        gotReply = false;
+        std::lock_guard<std::mutex> lk(exchange.lock);
+        exchange.notified.clear();
+        exchange.opcode = opcode;
+        exchange.minimumPayload = minimumPayload;
+        exchange.pending = true;
     }
     auto wres = fe11.WriteValueAsync(MakeBuffer(pkt), GattWriteOption::WriteWithoutResponse).get();
     if (wres != GattCommunicationStatus::Success) {
-        return false;
+        std::lock_guard<std::mutex> lk(exchange.lock);
+        exchange.pending = false;
+        return Fe11Result::WriteFailed;
     }
     {
-        std::unique_lock<std::mutex> lk(mtx);
-        if (cv.wait_for(lk, std::chrono::milliseconds(timeoutMs), [&] { return gotReply; })) {
-            outReply = reply;
-            return true;
+        std::unique_lock<std::mutex> lk(exchange.lock);
+        exchange.ready.wait_for(lk, std::chrono::milliseconds(timeoutMs),
+                                [&] { return !exchange.notified.empty(); });
+    }
+
+    std::vector<uint8_t> readback;
+    if (readFallback) {
+        bool gotNotify;
+        {
+            std::lock_guard<std::mutex> lk(exchange.lock);
+            gotNotify = !exchange.notified.empty();
+        }
+        if (!gotNotify) {
+            try {
+                auto rd = fe12.ReadValueAsync(BluetoothCacheMode::Uncached).get();
+                if (rd.Status() == GattCommunicationStatus::Success) {
+                    readback = ReadBuffer(rd.Value());
+                }
+            } catch (...) {}
         }
     }
-    /* 150 ms uncached FE12 read fallback if notification was delayed or dropped. */
-    Sleep(150);
-    {
-        std::lock_guard<std::mutex> lk(mtx);
-        if (gotReply) {
-            outReply = reply;
-            return true;
-        }
+
+    std::lock_guard<std::mutex> lk(exchange.lock);
+    exchange.pending = false;
+    auto &last = exchange.lastAccepted[opcode & 0x7Fu];
+    if (!exchange.notified.empty()) {
+        outReply = std::move(exchange.notified);
+    } else if (UkePenFe12Matches(opcode, readback.data(), readback.size(), minimumPayload) &&
+               readback != last) {
+        // A characteristic can retain the previous ACK for the same opcode.
+        outReply = std::move(readback);
+    } else {
+        return Fe11Result::NoReply;
     }
-    try {
-        auto rd = fe12.ReadValueAsync(BluetoothCacheMode::Uncached).get();
-        if (rd.Status() == GattCommunicationStatus::Success) {
-            auto b = ReadBuffer(rd.Value());
-            if (!b.empty() && b[0] == (pkt.empty() ? 0 : pkt[0])) {
-                outReply = std::move(b);
-                return true;
-            }
-        }
-    } catch (...) {}
-    return false;
+    last = outReply;
+    return Fe11Result::Matched;
 }
 
 /* Applies user's OEM FE11 settings (5C squeeze threshold, 5A haptic level,
@@ -757,22 +800,10 @@ static bool SendFe11CmdWaitReply(
 static uint32_t ApplyOemPenConfig(
     GattCharacteristic &fe11,
     GattCharacteristic &fe12,
+    Fe12Exchange &exchange,
     const PenSettings &s
 )
 {
-    std::mutex mtx;
-    std::condition_variable cv;
-    std::vector<uint8_t> reply;
-    bool gotReply = false;
-
-    auto token = fe12.ValueChanged([&](GattCharacteristic const &, GattValueChangedEventArgs const &args) {
-        auto bytes = ReadBuffer(args.CharacteristicValue());
-        std::lock_guard<std::mutex> lk(mtx);
-        reply = std::move(bytes);
-        gotReply = true;
-        cv.notify_all();
-    });
-
     uint32_t ackMask = 0;
     std::vector<uint8_t> rsp;
 
@@ -785,7 +816,7 @@ static uint32_t ApplyOemPenConfig(
         (uint8_t)((dn >> 8) & 0xFF), (uint8_t)(dn & 0xFF),
         (uint8_t)((up >> 8) & 0xFF), (uint8_t)(up & 0xFF)
     };
-    if (SendFe11CmdWaitReply(fe11, fe12, mtx, cv, reply, gotReply, cmd5C, rsp, 1000)) {
+    if (SendFe11CmdWaitReply(fe11, fe12, exchange, cmd5C, rsp, 1000) == Fe11Result::Matched) {
         ackMask |= (1u << 0);
         Logf("fe11_cfg_5C down=%u up=%u rsp0=0x%02X len=%zu", dn, up, rsp.empty() ? 0 : rsp[0], rsp.size());
     } else {
@@ -794,7 +825,7 @@ static uint32_t ApplyOemPenConfig(
 
     /* 2. 5A 01 level (squeeze haptic strength 0..5) */
     std::vector<uint8_t> cmd5A = {0x5A, 0x01, (uint8_t)std::min<uint32_t>(s.hapticLevel, 5)};
-    if (SendFe11CmdWaitReply(fe11, fe12, mtx, cv, reply, gotReply, cmd5A, rsp, 1000)) {
+    if (SendFe11CmdWaitReply(fe11, fe12, exchange, cmd5A, rsp, 1000) == Fe11Result::Matched) {
         ackMask |= (1u << 1);
         Logf("fe11_cfg_5A level=%u rsp0=0x%02X", s.hapticLevel, rsp.empty() ? 0 : rsp[0]);
     } else {
@@ -803,7 +834,7 @@ static uint32_t ApplyOemPenConfig(
 
     /* 3. 5F 01 enabled (double-tap enable) */
     std::vector<uint8_t> cmd5F = {0x5F, 0x01, (uint8_t)(s.doubleTapEnable ? 1 : 0)};
-    if (SendFe11CmdWaitReply(fe11, fe12, mtx, cv, reply, gotReply, cmd5F, rsp, 1000)) {
+    if (SendFe11CmdWaitReply(fe11, fe12, exchange, cmd5F, rsp, 1000) == Fe11Result::Matched) {
         ackMask |= (1u << 2);
         Logf("fe11_cfg_5F en=%u rsp0=0x%02X", s.doubleTapEnable, rsp.empty() ? 0 : rsp[0]);
     } else {
@@ -812,7 +843,7 @@ static uint32_t ApplyOemPenConfig(
 
     /* 4. 63 01 enabled (slide up/down gesture enable; FW 1.1.0 may not send FE12 reply) */
     std::vector<uint8_t> cmd63 = {0x63, 0x01, (uint8_t)(s.slideEnable ? 1 : 0)};
-    if (SendFe11CmdWaitReply(fe11, fe12, mtx, cv, reply, gotReply, cmd63, rsp, 250)) {
+    if (SendFe11CmdWaitReply(fe11, fe12, exchange, cmd63, rsp, 250) == Fe11Result::Matched) {
         ackMask |= (1u << 3);
         Logf("fe11_cfg_63 en=%u rsp0=0x%02X", s.slideEnable, rsp.empty() ? 0 : rsp[0]);
     } else {
@@ -825,7 +856,7 @@ static uint32_t ApplyOemPenConfig(
         (uint8_t)std::min<uint32_t>(s.writeTexture, 4),
         (uint8_t)std::clamp<uint32_t>(s.writeTextureLevel, 1, 5)
     };
-    if (SendFe11CmdWaitReply(fe11, fe12, mtx, cv, reply, gotReply, cmd59, rsp, 1000)) {
+    if (SendFe11CmdWaitReply(fe11, fe12, exchange, cmd59, rsp, 1000) == Fe11Result::Matched) {
         ackMask |= (1u << 4);
         Logf("fe11_cfg_59 tool=%u level=%u rsp0=0x%02X", s.writeTexture, s.writeTextureLevel, rsp.empty() ? 0 : rsp[0]);
     } else {
@@ -834,14 +865,13 @@ static uint32_t ApplyOemPenConfig(
 
     /* 6. 5B 01 motion_stream (enable/disable IMU Report 6 stream when TwistMode == IMU). */
     std::vector<uint8_t> cmd5B = {0x5B, 0x01, (uint8_t)(s.twistMode == UKE_PEN_TWIST_IMU ? 1 : 0)};
-    if (SendFe11CmdWaitReply(fe11, fe12, mtx, cv, reply, gotReply, cmd5B, rsp, 250)) {
+    if (SendFe11CmdWaitReply(fe11, fe12, exchange, cmd5B, rsp, 250) == Fe11Result::Matched) {
         ackMask |= (1u << 5);
         Logf("fe11_cfg_5B twist=%u rsp0=0x%02X", s.twistMode, rsp.empty() ? 0 : rsp[0]);
     } else {
         Logf("fe11_cfg_5B sent_no_ack");
     }
 
-    fe12.ValueChanged(token);
     SyncConfigToKernel(s);
     return ackMask;
 }
@@ -849,45 +879,30 @@ static uint32_t ApplyOemPenConfig(
 static bool RunFe10Init(
     GattCharacteristic &fe11,
     GattCharacteristic &fe12,
+    Fe12Exchange &exchange,
     const uint8_t hostAddr[6],
-    const PenSettings &s,
     PenLiveStatus &st
 )
 {
-    std::mutex mtx;
-    std::condition_variable cv;
-    std::vector<uint8_t> reply;
-    bool gotReply = false;
-
-    auto token = fe12.ValueChanged([&](GattCharacteristic const &, GattValueChangedEventArgs const &args) {
-        auto bytes = ReadBuffer(args.CharacteristicValue());
-        std::lock_guard<std::mutex> lk(mtx);
-        reply = std::move(bytes);
-        gotReply = true;
-        cv.notify_all();
-    });
-
-    auto cccd = fe12.WriteClientCharacteristicConfigurationDescriptorAsync(
-        GattClientCharacteristicConfigurationDescriptorValue::Notify).get();
-    if (cccd != GattCommunicationStatus::Success) {
-        Logf("fe12_cccd_fail status=%d", (int)cccd);
-        fe12.ValueChanged(token);
-        return false;
-    }
-
     uint8_t slots[2] = {0, 1};
     uint32_t unixSec = (uint32_t)std::time(nullptr);
     bool allOk = true;
     std::vector<uint8_t> rsp;
 
     for (size_t step = 0; step < sizeof(kRadioSteps) / sizeof(kRadioSteps[0]); ++step) {
-        auto pkt = BuildRadioPacket(step, slots, hostAddr, unixSec, (uint8_t)s.doubleTapEnable);
-        if (!SendFe11CmdWaitReply(fe11, fe12, mtx, cv, reply, gotReply, pkt, rsp, 1500)) {
-            Logf("fe12_fail step=%zu op=0x%02X", step, kRadioSteps[step].opcode);
+        const auto &command = kRadioSteps[step];
+        auto pkt = BuildRadioPacket(step, slots, hostAddr, unixSec);
+        const bool requiresReply = command.replyLen != 0;
+        auto result = SendFe11CmdWaitReply(fe11, fe12, exchange, pkt, rsp,
+                                          requiresReply ? 1500 : 250,
+                                          command.replyLen, requiresReply);
+        if (result == Fe11Result::WriteFailed ||
+            (requiresReply && result != Fe11Result::Matched)) {
+            Logf("fe12_fail step=%zu op=0x%02X result=%d", step, command.opcode, (int)result);
             allOk = false;
             break;
         }
-        if (rsp.size() >= 3 && rsp[0] == 0x04 && rsp[1] >= 1) {
+        if (command.opcode == 0x04 && rsp.size() >= 3) {
             if (rsp[2] == 0xFF) {
                 Logf("fe12_slot_exhausted step=%zu", step);
                 allOk = false;
@@ -908,7 +923,6 @@ static bool RunFe10Init(
         }
     }
 
-    fe12.ValueChanged(token);
     Logf("fe10_radio_init_done ok=%d slots=%u/%u", allOk ? 1 : 0, slots[0], slots[1]);
     return allOk;
 }
@@ -1045,11 +1059,10 @@ static void HapticBridgeThreadFunc()
                 break;
             }
             if (bytesRet >= sizeof(UKE_PEN_HAPTIC_EVENT) && g_proConnected.load()) {
-                uint8_t tickType = 3;
-                if (ev.Waveform == 0x1006u || ev.Fe11Texture == 0x14u) tickType = 1;
-                else if (ev.Waveform == 0x1007u || ev.Fe11Texture == 0x13u) tickType = 2;
-                else if (ev.Fe11Texture == 0x11u) tickType = 4;
-                SendHapticTick(tickType, "win11_haptic");
+                const uint8_t tickType = UkePenFe11HapticType(ev.Waveform, ev.Fe11Texture);
+                const bool doubleTap = ev.Fe11Texture == UKE_PEN_HAPTIC_DOUBLE_TAP;
+                SendHapticTick(tickType, doubleTap ? "double_tap" : "win11_haptic",
+                               doubleTap ? HapticDelivery::DoubleTap : HapticDelivery::RateLimited);
             }
         }
         g_hapticPenDev.store(INVALID_HANDLE_VALUE);
@@ -1198,17 +1211,22 @@ int main(int argc, char **argv)
                 continue;
             }
 
-            std::atomic<bool> reinitNeeded{false};
-            std::atomic<bool> disconnected{false};
-            auto connTok = dev.ConnectionStatusChanged([&](BluetoothLEDevice const &d, winrt::Windows::Foundation::IInspectable const &) {
-                auto st = d.ConnectionStatus();
-                Logf("ble_conn_status=%d", (int)st);
-                if (st == BluetoothConnectionStatus::Connected) {
-                    reinitNeeded.store(true);
-                } else {
-                    disconnected.store(true);
-                }
-            });
+            struct Connection {
+                std::atomic<bool> seenConnected{false};
+                std::atomic<bool> disconnected{false};
+            };
+            const auto connection = std::make_shared<Connection>();
+            connection->seenConnected.store(dev.ConnectionStatus() == BluetoothConnectionStatus::Connected);
+            auto connTok = dev.ConnectionStatusChanged(winrt::auto_revoke,
+                [connection](BluetoothLEDevice const &d, winrt::Windows::Foundation::IInspectable const &) {
+                    const auto status = d.ConnectionStatus();
+                    Logf("ble_conn_status=%d", (int)status);
+                    if (status == BluetoothConnectionStatus::Connected) {
+                        connection->seenConnected.store(true);
+                    } else if (connection->seenConnected.load()) {
+                        connection->disconnected.store(true);
+                    }
+                });
 
             auto svcRes = dev.GetGattServicesForUuidAsync(kSvcFe10, BluetoothCacheMode::Uncached).get();
             if (svcRes.Status() == GattCommunicationStatus::Success && svcRes.Services().Size() > 0) {
@@ -1231,8 +1249,28 @@ int main(int argc, char **argv)
                     live.address = FormatMacColon(addr);
 
                     PenSettings curCfg = LoadPenSettings();
-                    RunFe10Init(fe11, fe12, hostAddr, curCfg, live);
-                    live.configAckMask = ApplyOemPenConfig(fe11, fe12, curCfg);
+                    const auto exchange = std::make_shared<Fe12Exchange>();
+                    auto notifications = fe12.ValueChanged(winrt::auto_revoke,
+                        [exchange](GattCharacteristic const &, GattValueChangedEventArgs const &args) {
+                            auto bytes = ReadBuffer(args.CharacteristicValue());
+                            std::lock_guard<std::mutex> lk(exchange->lock);
+                            if (exchange->pending && exchange->notified.empty() &&
+                                UkePenFe12Matches(exchange->opcode, bytes.data(), bytes.size(),
+                                                 exchange->minimumPayload)) {
+                                exchange->notified = std::move(bytes);
+                                exchange->ready.notify_one();
+                            }
+                        });
+                    auto cccd = fe12.WriteClientCharacteristicConfigurationDescriptorAsync(
+                        GattClientCharacteristicConfigurationDescriptorValue::Notify).get();
+                    if (cccd != GattCommunicationStatus::Success) {
+                        Logf("fe12_cccd_fail status=%d", (int)cccd);
+                    }
+                    // GATT discovery may itself trigger Connected. This scope
+                    // owns one initialization; a disconnect ends the scope.
+                    connection->seenConnected.store(true);
+                    RunFe10Init(fe11, fe12, *exchange, hostAddr, live);
+                    live.configAckMask = ApplyOemPenConfig(fe11, fe12, *exchange, curCfg);
                     live.bleBatteryPct = ReadBleBatteryPercent(dev);
                     ProDockLive dockNow{};
                     (void)ReadDockLiveSnapshot(dockNow);
@@ -1256,19 +1294,11 @@ int main(int argc, char **argv)
                         HANDLE waits[3] = {hEvtSettings, hEvtFind, hEvtPreview};
                         uint64_t lastBattPoll = GetTickCount64();
                         uint64_t lastDockPoll = GetTickCount64();
-                        while (g_running.load() && !disconnected.load()) {
-                            if (reinitNeeded.exchange(false)) {
-                                curCfg = LoadPenSettings();
-                                RunFe10Init(fe11, fe12, hostAddr, curCfg, live);
-                                live.configAckMask = ApplyOemPenConfig(fe11, fe12, curCfg);
-                                live.bleBatteryPct = ReadBleBatteryPercent(dev);
-                                PublishPenStatus(live);
-                            }
-
+                        while (g_running.load() && !connection->disconnected.load()) {
                             DWORD wr = WaitForMultipleObjects(3, waits, FALSE, 500);
                             if (wr == WAIT_OBJECT_0) {
                                 curCfg = LoadPenSettings();
-                                live.configAckMask = ApplyOemPenConfig(fe11, fe12, curCfg);
+                                live.configAckMask = ApplyOemPenConfig(fe11, fe12, *exchange, curCfg);
                                 PublishPenStatus(live);
                                 Logf("settings_reloaded ack=0x%02X sqz=%u/%u hap=%u dbl=%u sld=%u tex=%u/%u",
                                      live.configAckMask, curCfg.squeezeEnable, curCfg.squeezeLevel,
@@ -1278,7 +1308,7 @@ int main(int argc, char **argv)
                                 TriggerFindPenBuzz(fe11);
                             } else if (wr == WAIT_OBJECT_0 + 2) {
                                 LoadPenSettings();
-                                SendHapticTick(3, "preview", true);
+                                SendHapticTick(3, "preview", HapticDelivery::Preview);
                             }
 
                             uint64_t now = GetTickCount64();
@@ -1326,7 +1356,7 @@ int main(int argc, char **argv)
                 svc.Close();
             }
 
-            dev.ConnectionStatusChanged(connTok);
+            connTok.revoke();
             dev.Close();
         } catch (winrt::hresult_error const &e) {
             g_proConnected.store(false);

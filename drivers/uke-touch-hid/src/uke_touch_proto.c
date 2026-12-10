@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "uke_touch_proto.h"
 
-/* Single 6-byte logical Finger slot descriptor (73 bytes) */
+/* Single 10-byte logical Finger slot descriptor (99 bytes) */
 #define UKE_TOUCH_HID_FINGER_SLOT                                           \
     0x05U, 0x0DU,               /*   Usage Page (Digitizer) */              \
     0x09U, 0x22U,               /*   Usage (Finger) */                      \
@@ -14,7 +14,9 @@
     0x81U, 0x02U,               /*     Input (Data,Var,Abs) */              \
     0x09U, 0x32U,               /*     Usage (In Range) */                  \
     0x81U, 0x02U,               /*     Input (Data,Var,Abs) */              \
-    0x95U, 0x06U,               /*     Report Count (6) */                  \
+    0x09U, 0x47U,               /*     Usage (Confidence) */                \
+    0x81U, 0x02U,               /*     Input (Data,Var,Abs) */              \
+    0x95U, 0x05U,               /*     Report Count (5) */                  \
     0x81U, 0x03U,               /*     Input (Const,Var,Abs) */             \
     0x09U, 0x51U,               /*     Usage (Contact Identifier) */        \
     0x75U, 0x08U,               /*     Report Size (8) */                   \
@@ -33,6 +35,15 @@
     0x09U, 0x31U,               /*     Usage (Y) */                         \
     0x46U, 0x26U, 0x06U,        /*     Physical Maximum (1574 = 15.74cm) */ \
     0x26U, 0x6FU, 0x53U,        /*     Logical Maximum (21359) */           \
+    0x81U, 0x02U,               /*     Input (Data,Var,Abs) */              \
+    0x05U, 0x0DU,               /*     Usage Page (Digitizer) */            \
+    0x09U, 0x48U,               /*     Usage (Width) */                    \
+    0x46U, 0x36U, 0x09U,        /*     Physical Maximum (2358) */           \
+    0x26U, 0x36U, 0x09U,        /*     Logical Maximum (2358) */            \
+    0x81U, 0x02U,               /*     Input (Data,Var,Abs) */              \
+    0x09U, 0x49U,               /*     Usage (Height) */                   \
+    0x46U, 0x26U, 0x06U,        /*     Physical Maximum (1574) */           \
+    0x26U, 0x26U, 0x06U,        /*     Logical Maximum (1574) */            \
     0x81U, 0x02U,               /*     Input (Data,Var,Abs) */              \
     0x55U, 0x00U,               /*     Unit Exponent (0) */                 \
     0x65U, 0x00U,               /*     Unit (None) */                       \
@@ -619,6 +630,9 @@ int UkeTouchExtractContactsFromThp(
                         outContacts[found].ContactId = (uke_u8)found;
                         outContacts[found].X = InterpolateAxisCoord(xSum2, wSum, UKE_TOUCH_COLS, UKE_TOUCH_X_MAX);
                         outContacts[found].Y = InterpolateAxisCoord(ySum2, wSum, UKE_TOUCH_ROWS, UKE_TOUCH_Y_MAX);
+                        outContacts[found].Width = 39U;
+                        outContacts[found].Height = 39U;
+                        outContacts[found].Confidence = 1U;
                         found++;
                     }
                 }
@@ -664,6 +678,11 @@ static const uke_i32 g_UkeColCenters[UKE_TOUCH_COLS] = {
 #define UKE_TRK_CENTROID_FLOOR    30
 #define UKE_TRK_MERGE_SPAN        2
 #define UKE_TRK_PALM_MIN_NODES    60
+#define UKE_TRK_PALM_BROAD_AREA   24
+#define UKE_TRK_PALM_EDGE_AREA    19
+#define UKE_TRK_PALM_LONG_AREA    17
+#define UKE_TRK_PALM_ANCHOR_AREA  120
+#define UKE_TRK_PALM_FRINGE_PEAK  430
 #define UKE_TRK_REF_RATE          32
 #define UKE_TRK_MAX_REF_STEP      4
 #define UKE_TRK_FLAT_SPREAD_TH    180
@@ -682,12 +701,17 @@ typedef struct _UKE_TRK_PEAK {
     uke_i32 Value;
 } UKE_TRK_PEAK;
 
+typedef struct _UKE_TRK_BOUNDS {
+    uke_i32 Left, Right, Top, Bottom;
+    uke_i32 Area;
+} UKE_TRK_BOUNDS;
+
 typedef struct _UKE_TRK_BLOB {
     uke_i64 SumW;
     uke_i64 SumRow;
     uke_i64 SumCol;
     uke_i32 Peak;
-    uke_i32 Area;
+    UKE_TRK_BOUNDS Bounds;
 } UKE_TRK_BLOB;
 
 typedef struct _UKE_TRK_CAND {
@@ -696,6 +720,8 @@ typedef struct _UKE_TRK_CAND {
     uke_i32 Peak;
     uke_i32 Slot;
     uke_u8  TrackingId;
+    uke_u16 Width;
+    uke_u16 Height;
 } UKE_TRK_CAND;
 
 static uke_i32 UkeTrkMapEdgeAxis(uke_i32 value, uke_i32 maximum, int lowEdgeBias)
@@ -719,6 +745,127 @@ static uke_i32 UkeTrkMapEdgeAxis(uke_i32 value, uke_i32 maximum, int lowEdgeBias
         return (value >= maximum) ? (maximum - 1) : value;
     }
     return value;
+}
+
+static UKE_TRK_BOUNDS UkeTrkEmptyBounds(void)
+{
+    const UKE_TRK_BOUNDS empty = {UKE_TOUCH_COLS, -1, UKE_TOUCH_ROWS, -1, 0};
+    return empty;
+}
+
+static void UkeTrkExpandBounds(UKE_TRK_BOUNDS *dst, const UKE_TRK_BOUNDS *src)
+{
+    if (src->Left < dst->Left) dst->Left = src->Left;
+    if (src->Right > dst->Right) dst->Right = src->Right;
+    if (src->Top < dst->Top) dst->Top = src->Top;
+    if (src->Bottom > dst->Bottom) dst->Bottom = src->Bottom;
+    dst->Area += src->Area;
+}
+
+static uke_i32 UkeTrkRegionRoot(uke_i32 parent[], uke_i32 label)
+{
+    while (parent[label] != label) {
+        parent[label] = parent[parent[label]];
+        label = parent[label];
+    }
+    return label;
+}
+
+/* Finger peaks remain separate for tracking. Join touching peak basins only
+ * for shape classification so a segmented palm is measured as one region. */
+static void UkeTrkBuildRegions(const UKE_TOUCH_TRACK_CORE *core,
+                              const UKE_TRK_BLOB blobs[], uke_i32 count,
+                              uke_i32 parent[], UKE_TRK_BOUNDS regions[])
+{
+    uke_i32 i;
+    for (i = 0; i < count; ++i) {
+        parent[i] = i;
+        regions[i] = UkeTrkEmptyBounds();
+    }
+    if (count == 1) {
+        regions[0] = blobs[0].Bounds;
+    }
+    if (count < 2) {
+        return;
+    }
+    for (i = 0; i < (uke_i32)UKE_TOUCH_NODES; ++i) {
+        uke_i32 label = core->Label[i];
+        uke_i32 c = i % (uke_i32)UKE_TOUCH_COLS;
+        uke_i32 d;
+        if (label < 0) {
+            continue;
+        }
+        if (c + 1 < (uke_i32)UKE_TOUCH_COLS) {
+            uke_i32 right = core->Label[i + 1];
+            if (right >= 0 && label != right) {
+                parent[UkeTrkRegionRoot(parent, right)] = UkeTrkRegionRoot(parent, label);
+            }
+        }
+        if (i + (uke_i32)UKE_TOUCH_COLS >= (uke_i32)UKE_TOUCH_NODES) {
+            continue;
+        }
+        for (d = -1; d <= 1; ++d) {
+            if (c + d >= 0 && c + d < (uke_i32)UKE_TOUCH_COLS) {
+                uke_i32 below = core->Label[i + (uke_i32)UKE_TOUCH_COLS + d];
+                if (below >= 0 && label != below) {
+                    parent[UkeTrkRegionRoot(parent, below)] = UkeTrkRegionRoot(parent, label);
+                }
+            }
+        }
+    }
+    for (i = 0; i < count; ++i) {
+        parent[i] = UkeTrkRegionRoot(parent, i);
+        if (blobs[i].Bounds.Area != 0) {
+            UkeTrkExpandBounds(&regions[parent[i]], &blobs[i].Bounds);
+        }
+    }
+}
+
+static int UkeTrkPalmRegion(const UKE_TRK_BOUNDS *b)
+{
+    uke_i32 width = b->Right - b->Left + 1;
+    uke_i32 height = b->Bottom - b->Top + 1;
+    int atEdge = b->Left == 0 || b->Right == (uke_i32)UKE_TOUCH_COLS - 1 ||
+                 b->Top == 0 || b->Bottom == (uke_i32)UKE_TOUCH_ROWS - 1;
+
+    /* Pad 7 replay: isolated finger basins were 8..13 nodes and 3..4 nodes
+     * on either axis. Give edge-clipped palms a lower area threshold. */
+    return b->Area >= UKE_TRK_PALM_MIN_NODES ||
+           (b->Area >= UKE_TRK_PALM_BROAD_AREA && width >= 5 && height >= 5) ||
+           (b->Area >= UKE_TRK_PALM_LONG_AREA && width >= 3 && height >= 3 &&
+            (width >= 7 || height >= 7)) ||
+           (atEdge && b->Area >= UKE_TRK_PALM_EDGE_AREA &&
+            width >= 3 && height >= 3 && (width >= 5 || height >= 5)) ||
+           (atEdge && b->Area >= 10 && width >= 2 && height >= 2 &&
+            (width >= 3 * height || height >= 3 * width));
+}
+
+static int UkeTrkPalmNear(const UKE_TRK_BLOB *blob, const UKE_TRK_BOUNDS *palm)
+{
+    const UKE_TRK_BOUNDS *b = &blob->Bounds;
+    /* The broad palm in the capture has a detached, low-amplitude fringe.
+     * An ordinary finger-sized peak next to a palm keeps its own track. */
+    uke_i32 reach = (palm->Area >= UKE_TRK_PALM_ANCHOR_AREA &&
+                     blob->Peak < UKE_TRK_PALM_FRINGE_PEAK) ? 12 : 2;
+    if (blob->Peak >= UKE_TRK_PALM_FRINGE_PEAK) {
+        return 0;
+    }
+    return b->Left <= palm->Right + reach && b->Right >= palm->Left - reach &&
+           b->Top <= palm->Bottom + reach && b->Bottom >= palm->Top - reach;
+}
+
+static int UkeTrkSlotInPalm(const UKE_TOUCH_TRACK_SLOT *slot, const UKE_TRK_BOUNDS *palm)
+{
+    const uke_i32 sx = slot->X + slot->Dx;
+    const uke_i32 sy = slot->Y + slot->Dy;
+    return sx >= UkeTrkMapEdgeAxis(g_UkeColCenters[palm->Left] * UKE_TRK_SUPER_RES,
+                                  UKE_TOUCH_LONG_AXIS_RAW_MAX, 0) - 520 &&
+           sx <= UkeTrkMapEdgeAxis(g_UkeColCenters[palm->Right] * UKE_TRK_SUPER_RES,
+                                  UKE_TOUCH_LONG_AXIS_RAW_MAX, 0) + 520 &&
+           sy >= UkeTrkMapEdgeAxis(g_UkeRowCenters[palm->Top] * UKE_TRK_SUPER_RES,
+                                  UKE_TOUCH_SHORT_AXIS_RAW_MAX, 1) - 520 &&
+           sy <= UkeTrkMapEdgeAxis(g_UkeRowCenters[palm->Bottom] * UKE_TRK_SUPER_RES,
+                                  UKE_TOUCH_SHORT_AXIS_RAW_MAX, 1) + 520;
 }
 
 static uke_i64 UkeTrkFilterAlpha(uke_i64 cutoffMhz)
@@ -749,12 +896,13 @@ static void UkeTrkFollow(UKE_TOUCH_TRACK_SLOT *slot, uke_i32 x, uke_i32 y, int w
     slot->Ry = (slot->Fy + 8) / 16;
 }
 
-static uke_u8 UkeTrkAllocId(const UKE_TOUCH_TRACK_CORE *core)
+static uke_u8 UkeTrkAllocId(UKE_TOUCH_TRACK_CORE *core)
 {
-    uke_u32 id;
-    for (id = 0U; id < UKE_TOUCH_TRACK_SLOTS; ++id) {
+    for (;;) {
         uke_u32 s;
         int taken = 0;
+        uke_u8 id = core->NextContactId;
+        core->NextContactId = (uke_u8)((id + 1U) & 0x7FU);
         for (s = 0U; s < UKE_TOUCH_TRACK_SLOTS; ++s) {
             if (core->Slots[s].Active && core->Slots[s].TrackingId == (uke_u8)id) {
                 taken = 1;
@@ -765,7 +913,6 @@ static uke_u8 UkeTrkAllocId(const UKE_TOUCH_TRACK_CORE *core)
             return (uke_u8)id;
         }
     }
-    return (uke_u8)(UKE_TOUCH_TRACK_SLOTS - 1U);
 }
 
 static uke_u16 UkeTrkScaleCoord(uke_i32 rawVal, uke_u32 rawMax, uke_u32 hidMax, uke_u8 invert)
@@ -825,6 +972,19 @@ void UkeTouchTrackCoreReset(
     core->InvertY = invertY ? 1U : 0U;
 }
 
+void UkeTouchTrackClearSlots(UKE_TOUCH_TRACK_CORE *core)
+{
+    if (core != 0) {
+        uke_u32 s;
+        for (s = 0; s < UKE_TOUCH_TRACK_SLOTS; ++s) {
+            core->Slots[s].Active = 0U;
+            core->Slots[s].Cancelled = 0U;
+        }
+        core->RebaseStreak = 0U;
+        core->StartupCount = 0U;
+    }
+}
+
 int UkeTouchTrackProcessThp(
     UKE_TOUCH_TRACK_CORE *core,
     const uke_u8 *frame5432,
@@ -842,8 +1002,10 @@ int UkeTouchTrackProcessThp(
     uke_i32 replaced[UKE_TRK_MAX_PEAKS];
     uke_i32 into[UKE_TRK_MAX_PEAKS];
     UKE_TRK_BLOB blobs[UKE_TRK_MAX_PEAKS];
+    UKE_TRK_BOUNDS regions[UKE_TRK_MAX_PEAKS];
     UKE_TRK_CAND found[UKE_TRK_MAX_PEAKS];
     uke_u8 usedCand[UKE_TRK_MAX_PEAKS];
+    uke_u8 palm[UKE_TRK_MAX_PEAKS];
     uke_i32 npeaks = 0;
     uke_i32 nfound = 0;
     uke_i32 p, q;
@@ -898,13 +1060,18 @@ int UkeTouchTrackProcessThp(
         uke_i32 rawMin = 32767;
         uke_i32 rawMax = -32768;
         uke_i32 minDelta = 32767;
+        uke_i32 maxDelta = -32768;
         uke_u32 elevatedNodes = 0U;
         uke_u32 depressedNodes = 0U;
+        uke_u32 positiveNodes = 0U;
 
         for (i = 0; i < (uke_i32)UKE_TOUCH_NODES; ++i) {
             uke_i32 raw = (uke_i32)(uke_i16)ReadLe16(matPtr + ((uke_u32)i * 2U));
             uke_i32 d = raw - (uke_i32)core->Reference[i];
             core->Delta[i] = d;
+            if (d >= UKE_TRK_NOISE_TH) {
+                ++positiveNodes;
+            }
             if (raw < rawMin) {
                 rawMin = raw;
             }
@@ -913,6 +1080,9 @@ int UkeTouchTrackProcessThp(
             }
             if (d < minDelta) {
                 minDelta = d;
+            }
+            if (d > maxDelta) {
+                maxDelta = d;
             }
             if (d >= UKE_TRK_PEAK_TH) {
                 peakActive = 1;
@@ -947,7 +1117,8 @@ int UkeTouchTrackProcessThp(
         }
 
         /* Slow reference drift tracking on quiet frames (prevents thermal/EMI baseline drift) */
-        if (!peakActive && minDelta > -UKE_TRK_PEAK_TH) {
+        if (!peakActive && minDelta > -UKE_TRK_PEAK_TH &&
+            (positiveNodes < UKE_TRK_PALM_EDGE_AREA || maxDelta - minDelta < UKE_TRK_NOISE_TH)) {
             for (i = 0; i < (uke_i32)UKE_TOUCH_NODES; ++i) {
                 uke_i32 d = core->Delta[i];
                 uke_i32 step = d / UKE_TRK_REF_RATE;
@@ -1088,7 +1259,7 @@ int UkeTouchTrackProcessThp(
         blobs[p].SumRow = 0LL;
         blobs[p].SumCol = 0LL;
         blobs[p].Peak = peaks[p].Value;
-        blobs[p].Area = 0;
+        blobs[p].Bounds = UkeTrkEmptyBounds();
     }
     for (i = 0; i < (uke_i32)UKE_TOUCH_NODES; ++i) {
         uke_i32 lbl = core->Label[i];
@@ -1107,12 +1278,33 @@ int UkeTouchTrackProcessThp(
         blobs[lbl].SumW += (uke_i64)w;
         blobs[lbl].SumRow += (uke_i64)w * (uke_i64)g_UkeRowCenters[i / (uke_i32)UKE_TOUCH_COLS] * (uke_i64)UKE_TRK_SUPER_RES;
         blobs[lbl].SumCol += (uke_i64)w * (uke_i64)g_UkeColCenters[i % (uke_i32)UKE_TOUCH_COLS] * (uke_i64)UKE_TRK_SUPER_RES;
-        blobs[lbl].Area++;
+        {
+            uke_i32 c = i % (uke_i32)UKE_TOUCH_COLS;
+            uke_i32 r = i / (uke_i32)UKE_TOUCH_COLS;
+            const UKE_TRK_BOUNDS node = {c, c, r, r, 1};
+            UkeTrkExpandBounds(&blobs[lbl].Bounds, &node);
+        }
     }
 
+    UkeTrkBuildRegions(core, blobs, npeaks, into, regions);
+    for (p = 0; p < npeaks; ++p) {
+        palm[p] = (uke_u8)UkeTrkPalmRegion(&regions[p]);
+    }
+    for (p = 0; p < npeaks; ++p) {
+        if (palm[into[p]] || blobs[p].Bounds.Area == 0) {
+            continue;
+        }
+        for (q = 0; q < npeaks; ++q) {
+            if (palm[q] == 1U && UkeTrkPalmNear(&blobs[p], &regions[q])) {
+                palm[into[p]] = 2U; /* fringe, cannot absorb other regions */
+                break;
+            }
+        }
+    }
     for (p = 0; p < npeaks; ++p) {
         uke_i32 x, y;
-        if (blobs[p].SumW <= 0LL || blobs[p].Area >= UKE_TRK_PALM_MIN_NODES) {
+        const UKE_TRK_BOUNDS *b = &blobs[p].Bounds;
+        if (blobs[p].SumW <= 0LL || palm[into[p]]) {
             continue;
         }
         x = (uke_i32)((blobs[p].SumCol + (blobs[p].SumW / 2LL)) / blobs[p].SumW);
@@ -1128,6 +1320,8 @@ int UkeTouchTrackProcessThp(
         found[nfound].Peak = blobs[p].Peak;
         found[nfound].Slot = -1;
         found[nfound].TrackingId = 0U;
+        found[nfound].Width = (uke_u16)(((b->Right - b->Left + 1) * 2358 + 30) / 60);
+        found[nfound].Height = (uke_u16)(((b->Bottom - b->Top + 1) * 1574 + 20) / 40);
         usedCand[nfound] = 0U;
         nfound++;
     }
@@ -1137,6 +1331,10 @@ int UkeTouchTrackProcessThp(
         uke_i32 slotMatch[UKE_TOUCH_TRACK_SLOTS];
         uke_u8 slotAssigned[UKE_TOUCH_TRACK_SLOTS];
         for (s = 0U; s < UKE_TOUCH_TRACK_SLOTS; ++s) {
+            if (core->Slots[s].Cancelled) {
+                core->Slots[s].Active = 0U;
+                core->Slots[s].Cancelled = 0U;
+            }
             slotMatch[s] = -1;
             slotAssigned[s] = 0U;
         }
@@ -1186,6 +1384,17 @@ int UkeTouchTrackProcessThp(
                 continue;
             }
             if (best < 0) {
+                for (q = 0; q < npeaks; ++q) {
+                    if (palm[q] && UkeTrkSlotInPalm(sl, &regions[q])) {
+                        break;
+                    }
+                }
+                if (q < npeaks) {
+                    sl->Cancelled = (sl->Age >= 2U) ? 1U : 0U;
+                    sl->Active = sl->Cancelled;
+                    sl->Missed = 0U;
+                    continue;
+                }
                 sl->Missed++;
                 if (peakActive && sl->Age >= 2U && sl->Missed <= UKE_TRK_HOLD_FRAMES) {
                     continue;
@@ -1198,6 +1407,8 @@ int UkeTouchTrackProcessThp(
             sl->Missed = 0U;
             sl->X = found[best].X;
             sl->Y = found[best].Y;
+            sl->Width = found[best].Width;
+            sl->Height = found[best].Height;
             if (sl->Age < 0xFFFFU) {
                 sl->Age++;
             }
@@ -1225,12 +1436,14 @@ int UkeTouchTrackProcessThp(
         for (s = 0U; s < UKE_TOUCH_TRACK_SLOTS; ++s) {
             if (!core->Slots[s].Active) {
                 UKE_TOUCH_TRACK_SLOT *sl = &core->Slots[s];
-                sl->Active = 1U;
                 sl->TrackingId = UkeTrkAllocId(core);
+                sl->Active = 1U;
                 sl->Age = 1U;
                 sl->Missed = 0U;
                 sl->X = found[q].X;
                 sl->Y = found[q].Y;
+                sl->Width = found[q].Width;
+                sl->Height = found[q].Height;
                 sl->Rx = found[q].X;
                 sl->Ry = found[q].Y;
                 sl->Fx = found[q].X * 16;
@@ -1256,17 +1469,23 @@ int UkeTouchTrackProcessThp(
         outContacts[outN].ContactId = found[q].TrackingId;
         outContacts[outN].X = UkeTrkScaleCoord(found[q].X, UKE_TOUCH_LONG_AXIS_RAW_MAX, UKE_TOUCH_X_MAX, core->InvertX);
         outContacts[outN].Y = UkeTrkScaleCoord(found[q].Y, UKE_TOUCH_SHORT_AXIS_RAW_MAX, UKE_TOUCH_Y_MAX, core->InvertY);
+        outContacts[outN].Width = found[q].Width;
+        outContacts[outN].Height = found[q].Height;
+        outContacts[outN].Confidence = 1U;
         outN++;
     }
     for (s = 0U; s < UKE_TOUCH_TRACK_SLOTS && outN < maxContacts; ++s) {
         const UKE_TOUCH_TRACK_SLOT *sl = &core->Slots[s];
-        if (!sl->Active || sl->Missed == 0U || sl->Age < 2U) {
+        if (!sl->Active || (!sl->Cancelled && sl->Missed == 0U) || sl->Age < 2U) {
             continue;
         }
         outContacts[outN].TipSwitch = 1U;
         outContacts[outN].ContactId = sl->TrackingId;
         outContacts[outN].X = UkeTrkScaleCoord(sl->Rx, UKE_TOUCH_LONG_AXIS_RAW_MAX, UKE_TOUCH_X_MAX, core->InvertX);
         outContacts[outN].Y = UkeTrkScaleCoord(sl->Ry, UKE_TOUCH_SHORT_AXIS_RAW_MAX, UKE_TOUCH_Y_MAX, core->InvertY);
+        outContacts[outN].Width = sl->Width;
+        outContacts[outN].Height = sl->Height;
+        outContacts[outN].Confidence = (sl->Cancelled == 0U) ? 1U : 0U;
         outN++;
     }
 
@@ -1298,18 +1517,25 @@ void UkeTouchBuildInputReport(
 
     outReport[0] = UKE_TOUCH_REPORT_ID_INPUT;
     for (i = 0U; i < emitCount; ++i) {
-        uke_u32 off = 1U + (i * 6U);
-        outReport[off + 0U] = contacts[i].TipSwitch ? 0x03U : 0x00U;
+        uke_u32 off = 1U + (i * UKE_TOUCH_CONTACT_REPORT_LEN);
+        uke_u16 width = contacts[i].TipSwitch ? contacts[i].Width : 0U;
+        uke_u16 height = contacts[i].TipSwitch ? contacts[i].Height : 0U;
+        outReport[off + 0U] = (contacts[i].TipSwitch ? 0x03U : 0x00U) |
+                              (contacts[i].Confidence ? 0x04U : 0x00U);
         outReport[off + 1U] = contacts[i].ContactId;
         outReport[off + 2U] = (uke_u8)(contacts[i].X & 0xFFU);
         outReport[off + 3U] = (uke_u8)((contacts[i].X >> 8) & 0xFFU);
         outReport[off + 4U] = (uke_u8)(contacts[i].Y & 0xFFU);
         outReport[off + 5U] = (uke_u8)((contacts[i].Y >> 8) & 0xFFU);
+        outReport[off + 6U] = (uke_u8)(width & 0xFFU);
+        outReport[off + 7U] = (uke_u8)(width >> 8);
+        outReport[off + 8U] = (uke_u8)(height & 0xFFU);
+        outReport[off + 9U] = (uke_u8)(height >> 8);
     }
 
-    outReport[61] = (uke_u8)emitCount;
-    outReport[62] = (uke_u8)(scanTime100Us & 0xFFU);
-    outReport[63] = (uke_u8)((scanTime100Us >> 8) & 0xFFU);
+    outReport[UKE_TOUCH_CONTACT_COUNT_OFFSET] = (uke_u8)emitCount;
+    outReport[UKE_TOUCH_CONTACT_COUNT_OFFSET + 1U] = (uke_u8)(scanTime100Us & 0xFFU);
+    outReport[UKE_TOUCH_CONTACT_COUNT_OFFSET + 2U] = (uke_u8)(scanTime100Us >> 8);
 }
 
 void UkeTouchMergeLiftContacts(
@@ -1333,29 +1559,42 @@ void UkeTouchMergeLiftContacts(
         return;
     }
 
-    if (currContacts != 0) {
-        for (i = 0U; i < currCount && outN < maxEmit; ++i) {
-            outEmit[outN++] = currContacts[i];
-        }
-    }
-
+    /* Deliver continuations, cancellations and lifts for already-published
+     * contacts before accepting new IDs into a full parallel frame. */
     if (prevContacts != 0) {
         for (i = 0U; i < prevCount && outN < maxEmit; ++i) {
-            int stillDown = 0;
+            UKE_TOUCH_CONTACT contact = prevContacts[i];
+            contact.TipSwitch = 0U;
+            contact.Width = 0U;
+            contact.Height = 0U;
             if (currContacts != 0) {
                 for (j = 0U; j < currCount; ++j) {
                     if (currContacts[j].ContactId == prevContacts[i].ContactId) {
-                        stillDown = 1;
+                        contact = currContacts[j];
+                        if (!contact.Confidence) {
+                            contact.X = prevContacts[i].X;
+                            contact.Y = prevContacts[i].Y;
+                        }
                         break;
                     }
                 }
             }
-            if (!stillDown) {
-                outEmit[outN].TipSwitch = 0U;
-                outEmit[outN].ContactId = prevContacts[i].ContactId;
-                outEmit[outN].X = prevContacts[i].X;
-                outEmit[outN].Y = prevContacts[i].Y;
-                outN++;
+            outEmit[outN++] = contact;
+        }
+    }
+    if (currContacts != 0) {
+        for (i = 0U; i < currCount && outN < maxEmit; ++i) {
+            if (!currContacts[i].Confidence || !currContacts[i].TipSwitch) {
+                /* A never-published ID needs neither a cancel nor a lift. */
+                continue;
+            }
+            for (j = 0U; prevContacts != 0 && j < prevCount; ++j) {
+                if (prevContacts[j].ContactId == currContacts[i].ContactId) {
+                    break;
+                }
+            }
+            if (prevContacts == 0 || j == prevCount) {
+                outEmit[outN++] = currContacts[i];
             }
         }
     }
@@ -1660,8 +1899,8 @@ uke_u64 UkeTouchComputePalmRejectDeadline(
     } else if (clamped > 1000U) {
         clamped = 1000U;
     }
-    if (penInRange == 0U && clamped > 250U) {
-        clamped = 250U;
+    if (penInRange == 0U && clamped > UKE_TOUCH_PEN_RELEASE_GRACE_MS) {
+        clamped = UKE_TOUCH_PEN_RELEASE_GRACE_MS;
     }
     return now100ns + ((uke_u64)clamped * 10000ULL);
 }

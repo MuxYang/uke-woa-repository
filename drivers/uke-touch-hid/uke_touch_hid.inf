@@ -9,7 +9,7 @@ Signature   = "$WINDOWS NT$"
 Class       = HIDClass
 ClassGuid   = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
 Provider    = %ProviderName%
-DriverVer   = 12/08/2026,1.0.0.20
+DriverVer   = 12/09/2026,1.0.0.21
 CatalogFile = uke_touch_hid.cat
 PnpLockdown = 1
 

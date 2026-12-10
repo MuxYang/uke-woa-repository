@@ -107,9 +107,11 @@ typedef struct _UKE_NVT_FW_IMAGE {
 
 #define UKE_TOUCH_REPORT_ID_INPUT       0x01U
 #define UKE_TOUCH_REPORT_ID_MAXCNT      0x02U
-#define UKE_TOUCH_INPUT_REPORT_LEN      64U
+#define UKE_TOUCH_CONTACT_REPORT_LEN    10U
+#define UKE_TOUCH_CONTACT_COUNT_OFFSET  (1U + UKE_TOUCH_MAX_CONTACTS * UKE_TOUCH_CONTACT_REPORT_LEN)
+#define UKE_TOUCH_INPUT_REPORT_LEN      (UKE_TOUCH_CONTACT_COUNT_OFFSET + 3U)
 #define UKE_TOUCH_MAXCNT_FEAT_LEN       2U
-#define UKE_TOUCH_HID_DESC_LEN          785U
+#define UKE_TOUCH_HID_DESC_LEN          1045U
 
 extern const uke_u8 g_UkeTouchHidDescriptor[UKE_TOUCH_HID_DESC_LEN];
 
@@ -126,6 +128,9 @@ typedef struct _UKE_TOUCH_CONTACT {
     uke_u8  ContactId;
     uke_u16 X;
     uke_u16 Y;
+    uke_u16 Width;  /* tenths of a millimetre */
+    uke_u16 Height;
+    uke_u8  Confidence;
 } UKE_TOUCH_CONTACT;
 
 typedef struct _UKE_TOUCH_THP_STATE {
@@ -149,6 +154,9 @@ typedef struct _UKE_TOUCH_TRACK_SLOT {
     uke_i32 Dx;
     uke_i32 Dy;
     uke_u8  Missed;
+    uke_u8  Cancelled;
+    uke_u16 Width;
+    uke_u16 Height;
 } UKE_TOUCH_TRACK_SLOT;
 
 typedef struct _UKE_TOUCH_TRACK_CORE {
@@ -157,6 +165,7 @@ typedef struct _UKE_TOUCH_TRACK_CORE {
     uke_u8  InvertY;
     uke_u8  InvertX;
     uke_u8  RebaseStreak;
+    uke_u8  NextContactId;
     uke_u32 StartupCount;
     uke_i16 Startup[UKE_TOUCH_STARTUP_FRAMES][UKE_TOUCH_NODES];
     UKE_TOUCH_TRACK_SLOT Slots[UKE_TOUCH_TRACK_SLOTS];
@@ -257,6 +266,7 @@ void UkeTouchTrackCoreReset(
     uke_u8 invertX,
     uke_u8 invertY
 );
+void UkeTouchTrackClearSlots(UKE_TOUCH_TRACK_CORE *core);
 int UkeTouchTrackProcessThp(
     UKE_TOUCH_TRACK_CORE *core,
     const uke_u8 *frame5432,

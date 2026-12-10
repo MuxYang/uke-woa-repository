@@ -101,6 +101,9 @@ DEFINE_GUID(
 #define IOCTL_UKE_TOUCH_SET_PEN_ACTIVE \
     CTL_CODE(FILE_DEVICE_UNKNOWN, UKE_TOUCH_PEN_IOCTL_BASE + 7U, METHOD_BUFFERED, FILE_WRITE_DATA)
 
+#define UKE_TOUCH_PEN_ACTIVE_HOLD_MS     250U
+#define UKE_TOUCH_PEN_RELEASE_GRACE_MS   300U
+
 /*
  * Raw capture geometry.  The Novatek THP frame is 5432 bytes; the final 296
  * bytes (offset 5136) are outside the touch checksum.  The frame subtype byte

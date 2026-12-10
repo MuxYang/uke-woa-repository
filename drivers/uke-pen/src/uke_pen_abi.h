@@ -133,8 +133,14 @@ typedef struct _UKE_PEN_CONFIG_INFO {
     UCHAR SlideMode;
     UCHAR HapticsEnabled;
     UCHAR TwistMode;
-    ULONG Reserved[3];
+    ULONG ConfigFlags;
+    UCHAR SqueezeMode;
+    UCHAR Reserved[7];
 } UKE_PEN_CONFIG_INFO, *PUKE_PEN_CONFIG_INFO;
+
+/* Zero flags retain the original v2 configuration request semantics. */
+#define UKE_PEN_CONFIG_SET_SQUEEZE_MODE  0x00000001U
+#define UKE_PEN_CONFIG_KEEP_DOUBLE_TAP   0x00000002U
 
 /* v1 bridge queried status with a 240-byte buffer.  Accept it and truncate
  * the v2 status rather than failing the old binary's --selftest. */
