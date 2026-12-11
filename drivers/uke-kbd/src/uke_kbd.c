@@ -89,6 +89,7 @@ typedef struct _UKE_KBD_CTX {
     ULONGLONG       DiagDue;
     ULONGLONG       DiagDirtyDue;
     ULONGLONG       SlateRetryDue;
+    ULONGLONG       TabletPollDue;
     volatile LONG   DeadlineReadPending;
     uke_u32         IrqGuardTicks;
     LONG            IrqGuardGeneration;
@@ -267,6 +268,7 @@ typedef struct _UKE_KBD_CTX {
     /* PNP0C60 Laptop/Slate Mode injection state (synced off ReadLock by SlateWorkItem). */
     volatile LONG          PogoConnected;
     volatile LONG          HallNearState;
+    volatile LONG          TabletHallActive;
     volatile LONG          SlateDesired;
     volatile LONG          SlateSynced;
     volatile LONG          SlateObserved;
@@ -810,6 +812,9 @@ static NTSTATUS UkeKbdReadAndDispatchOnce(_In_ PUKE_KBD_CTX Ctx)
         HID_XFER_PACKET pkt;
 
         parsedReports++;
+        if (Ctx->TabletHallActive != 0) {
+            continue;
+        }
         RtlZeroMemory(&pkt, sizeof(pkt));
 
         if (Ctx->ParsedRep.ReportId == UKE_KBD_REPORT_ID_TP) {
@@ -2376,7 +2381,7 @@ static VOID UkeKbdScheduleSlateSync(_In_ PUKE_KBD_CTX Ctx, _In_ BOOLEAN Force)
 {
     uke_u8 pogo = (InterlockedCompareExchange(&Ctx->PogoConnected, 0L, 0L) != 0L) ? 1U : 0U;
     uke_u8 hall = (InterlockedCompareExchange(&Ctx->HallNearState, 0L, 0L) != 0L) ? 1U : 0U;
-    LONG desired = (LONG)UkeKbdComputeLaptopMode(pogo, hall);
+    LONG desired = (Ctx->TabletHallActive != 0) ? 0L : (LONG)UkeKbdComputeLaptopMode(pogo, hall);
     LONG prevDesired = InterlockedExchange(&Ctx->SlateDesired, desired);
 
     if (Force ||
@@ -2387,6 +2392,47 @@ static VOID UkeKbdScheduleSlateSync(_In_ PUKE_KBD_CTX Ctx, _In_ BOOLEAN Force)
             Ctx->SlateWorkItem != NULL) {
             WdfWorkItemEnqueue(Ctx->SlateWorkItem);
         }
+    }
+}
+
+static VOID UkeKbdRefreshTabletHall(_In_ PUKE_KBD_CTX Ctx)
+{
+    UNICODE_STRING path = RTL_CONSTANT_STRING(
+        L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\uke_hall\\Parameters");
+    UNICODE_STRING name = RTL_CONSTANT_STRING(L"HallTabletMode");
+    OBJECT_ATTRIBUTES attributes;
+    HANDLE key;
+    KEY_VALUE_PARTIAL_INFORMATION data;
+    PKEY_VALUE_PARTIAL_INFORMATION value = &data;
+    ULONG length;
+    ULONG active = 0U;
+    NTSTATUS status;
+
+    /* Reuse the debounced GPIO 100 state published by uke-hall. */
+    InitializeObjectAttributes(&attributes, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    status = ZwOpenKey(&key, KEY_QUERY_VALUE, &attributes);
+    if (NT_SUCCESS(status)) {
+        status = ZwQueryValueKey(key, &name, KeyValuePartialInformation, value, sizeof(data), &length);
+        if (NT_SUCCESS(status) && value->Type == REG_DWORD && value->DataLength == sizeof(active)) {
+            RtlCopyMemory(&active, value->Data, sizeof(active));
+        }
+        ZwClose(key);
+    }
+
+    active = (active == 1U) ? 1U : 0U;
+    if (Ctx->TabletHallActive == (LONG)active || !UkeKbdAcquireReadLock(Ctx)) {
+        return;
+    }
+    if (Ctx->DeviceReady != 0) {
+        InterlockedExchange(&Ctx->TabletHallActive, (LONG)active);
+        if (active != 0U) {
+            UkeKbdReleaseLostInput(Ctx);
+        }
+        UkeKbdScheduleSlateSync(Ctx, FALSE);
+        UkeKbdWriteParamDword(L"TabletHallActive", active);
+    }
+    if (Ctx->ReadLock != NULL) {
+        WdfWaitLockRelease(Ctx->ReadLock);
     }
 }
 
@@ -2411,8 +2457,10 @@ static VOID EvtSlateWorkItem(_In_ WDFWORKITEM WorkItem)
         goto Done;
     }
 
+    UkeKbdRefreshTabletHall(ctx);
     desired = InterlockedCompareExchange(&ctx->SlateDesired, -1L, -1L);
-    if (desired < 0L) {
+    if (desired < 0L || ctx->SlateSynced == desired ||
+        ctx->SlateSyncRetryCount >= UKE_KBD_SLATE_SYNC_RETRY_MAX) {
         goto Done;
     }
 
@@ -2852,6 +2900,7 @@ static VOID UkeKbdScheduleDeadlines(_In_ PUKE_KBD_CTX Ctx)
     }
     UkeKbdConsiderDeadline(&deadline, Ctx->DiagDirtyDue);
     UkeKbdConsiderDeadline(&deadline, Ctx->SlateRetryDue);
+    UkeKbdConsiderDeadline(&deadline, Ctx->TabletPollDue);
     if (Ctx->DeadlineReadPending == 0) {
         if (Ctx->BootloaderRetryPending != 0 && Ctx->FwRetryInProgress == 0) {
             last = InterlockedCompareExchange64(&Ctx->LastFwRetryTick, 0, 0);
@@ -2891,7 +2940,7 @@ static VOID EvtDiagTimer(_In_ WDFTIMER Timer)
     PUKE_KBD_CTX ctx = UkeKbdGetCtx(WdfTimerGetParentObject(Timer));
     ULONGLONG now = KeQueryInterruptTime();
     LONG64 last;
-    BOOLEAN read = FALSE, diag = FALSE, slate = FALSE;
+    BOOLEAN read = FALSE, diag = FALSE, slate = FALSE, tabletPoll = FALSE;
     KIRQL irql;
 
     KeAcquireSpinLock(&ctx->TimerLock, &irql);
@@ -2903,6 +2952,10 @@ static VOID EvtDiagTimer(_In_ WDFTIMER Timer)
     if (ctx->DiagDirtyDue != 0 && now >= ctx->DiagDirtyDue) {
         ctx->DiagDirtyDue = 0;
         diag = InterlockedExchange(&ctx->DiagDirty, 0) != 0;
+    }
+    if (ctx->TabletPollDue != 0 && now >= ctx->TabletPollDue) {
+        ctx->TabletPollDue = now + 2500000ULL;
+        tabletPoll = TRUE;
     }
     if (ctx->SlateRetryDue != 0 && now >= ctx->SlateRetryDue) {
         ctx->SlateRetryDue = 0;
@@ -2935,8 +2988,8 @@ static VOID EvtDiagTimer(_In_ WDFTIMER Timer)
     if (diag && ctx->DiagWorkItem != NULL) {
         WdfWorkItemEnqueue(ctx->DiagWorkItem);
     }
-    if (slate && ctx->SlateWorkItem != NULL &&
-        ctx->SlateSyncRetryCount < UKE_KBD_SLATE_SYNC_RETRY_MAX) {
+    if (ctx->SlateWorkItem != NULL &&
+        (tabletPoll || (slate && ctx->SlateSyncRetryCount < UKE_KBD_SLATE_SYNC_RETRY_MAX))) {
         WdfWorkItemEnqueue(ctx->SlateWorkItem);
     }
     if (read && ctx->ReadWorkItem != NULL &&
@@ -3425,6 +3478,7 @@ static NTSTATUS EvtDeviceD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_ST
 
     UkeKbdReleaseLostInput(ctx);
     ctx->IrqGuardGeneration = -1;
+    ctx->TabletPollDue = KeQueryInterruptTime();
     InterlockedExchange(&ctx->DeviceReady, 1);
     UkeKbdMarkDiagDirty(ctx);
     UkeKbdRecordStep(UKE_KBD_STEP_D0_ENTRY_OK);
@@ -3442,6 +3496,7 @@ static NTSTATUS EvtDeviceD0Exit(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STA
     ctx->DiagDue = 0;
     ctx->DiagDirtyDue = 0;
     ctx->SlateRetryDue = 0;
+    ctx->TabletPollDue = 0;
     InterlockedExchange(&ctx->DeadlineReadPending, 0);
     ctx->IrqGuardTicks = 0;
     KeReleaseSpinLock(&ctx->TimerLock, irql);

@@ -13,6 +13,15 @@ v1.0.0.21: Host tests pass (49 assertions); PnP status 0; Pogo hot-plug, cold bo
 
 Requires the Nanosic MCU firmware from the user's own device (and `uke-qtee` + `devauth.mbn` for mutual authentication); firmware is not in this repository.
 
+## Tablet posture
+
+When the uke-hall driver publishes an active GPIO 100 state in
+`Services\uke_hall\Parameters\HallTabletMode`, uke-kbd requests Slate mode
+through the existing ACPI UKES0060 indicator and suppresses Pogo input. It
+releases any held inputs on entry. When the signal clears, the driver resumes
+input and uses its existing Pogo connection and keyboard Hall state to select
+the posture. GPIO 99 retains its existing lid behavior.
+
 ## Build
 
 Prerequisites: MSVC 14.51, WDK/SDK 10.0.26100, Python 3.11+.
