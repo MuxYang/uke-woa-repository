@@ -1161,6 +1161,39 @@ static void GlinkResetChannelState(UKE_ADSP_GLINK_CH *ch)
     }
 }
 
+static UINT32 AdspStrContains(const char *haystack, const char *needle)
+{
+    UINT32 i;
+    UINT32 j;
+
+    if (haystack == 0 || needle == 0 || needle[0] == '\0') {
+        return 0U;
+    }
+    for (i = 0U; haystack[i] != '\0'; ++i) {
+        for (j = 0U; needle[j] != '\0' && haystack[i + j] == needle[j]; ++j) {
+        }
+        if (needle[j] == '\0') {
+            return 1U;
+        }
+    }
+    return 0U;
+}
+
+UINT32 UkeAdspIsNonFatalUserPdCrash(UINT32 slaveVal, const char *crashReason)
+{
+    if ((slaveVal & UKE_ADSP_SMP2P_BIT_FATAL) == 0U ||
+        (slaveVal & UKE_ADSP_SMP2P_BIT_READY) == 0U ||
+        crashReason == 0 || crashReason[0] == '\0') {
+        return 0U;
+    }
+    if (AdspStrContains(crashReason, "qsh_process") != 0U ||
+        AdspStrContains(crashReason, "sns_registry") != 0U ||
+        AdspStrContains(crashReason, "sensors_pd") != 0U) {
+        return 1U;
+    }
+    return 0U;
+}
+
 UINT32 UkeAdspGlinkObserveFatal(UKE_ADSP_GLINK_CTX *g, UINT32 slaveVal)
 {
     UINT32 i;

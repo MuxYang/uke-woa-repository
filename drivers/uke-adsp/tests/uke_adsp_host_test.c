@@ -886,6 +886,16 @@ static void TestGlinkProgressAndFatal(void)
     txCount = glink.TxMsgs;
     CHECK(UkeAdspGlinkObserveFatal(&glink, UKE_ADSP_SMP2P_BIT_READY | UKE_ADSP_SMP2P_BIT_HANDOVER) == 0U &&
           UkeAdspGlinkGetUpMask(&glink) != 0U, "ready and handover leave transport available");
+    CHECK(UkeAdspIsNonFatalUserPdCrash(
+              0x107U,
+              "err_qdi.c:1204:EF:qsh_process:0x4:sns_registry_4:0x105:sns_registry_sensor.c:279:SNS_RC_SUCCESS") == 1U,
+          "qsh_process / sns_registry user-PD crash with READY set does not kill GLINK");
+    CHECK(UkeAdspIsNonFatalUserPdCrash(0x107U, "err_qdi.c:1204:EF:audio_pd:0x4:fatal") == 0U &&
+          UkeAdspIsNonFatalUserPdCrash(0x107U, "") == 0U &&
+          UkeAdspIsNonFatalUserPdCrash(0x107U, NULL) == 0U &&
+          UkeAdspIsNonFatalUserPdCrash(0x105U, "EF:qsh_process:sns_registry") == 0U &&
+          UkeAdspIsNonFatalUserPdCrash(0x106U, "EF:qsh_process:sns_registry") == 0U,
+          "root-kernel, audio_pd, empty-reason, or non-READY fatals still latch");
     CHECK(UkeAdspGlinkObserveFatal(&glink, 0x107U) == 1U && UkeAdspGlinkObserveFatal(&glink, 0x107U) == 0U,
           "SMP2P fatal wins over stale READY and is latched only once");
     CHECK(glink.Fatal && UkeAdspGlinkGetUpMask(&glink) == 0U && !(gChUpMask & (1U << TEST_FASTRPC)) &&

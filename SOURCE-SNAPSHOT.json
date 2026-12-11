@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-11T21:56:29",
+  "generated_at": "2026-12-11T23:37:36",
   "woa_root": "redacted-local-workspace",
   "repo_root": "redacted-local-workspace",
   "file_count": 415,
@@ -336,8 +336,8 @@
     },
     {
       "path": "drivers/uke-adsp/src/uke_adsp.c",
-      "size": 115316,
-      "sha256": "c6e4a442b83a1156f493c06fb14fcfcb7640c96dcb7e371712c6c1b15c9c9827"
+      "size": 116482,
+      "sha256": "0bf8605e3838c123bddc4f566b60885118e98cbf9da5a957473c029387ee8b6f"
     },
     {
       "path": "drivers/uke-adsp/src/uke_adsp_fastrpc.c",
@@ -361,13 +361,13 @@
     },
     {
       "path": "drivers/uke-adsp/src/uke_adsp_proto.c",
-      "size": 82595,
-      "sha256": "e79254f55c96494130058114b8d83794ffae920648bff672f287d771eb6e88f8"
+      "size": 83503,
+      "sha256": "d17cfd1a61191f9353e7cd29acada077f8fae6503890deefee414c854a708e80"
     },
     {
       "path": "drivers/uke-adsp/src/uke_adsp_proto.h",
-      "size": 16201,
-      "sha256": "3b63f0f0858055149b42c19c42eb022aa1364cf73dd3725ea67187a8690adfe8"
+      "size": 16281,
+      "sha256": "c21cf682555d4d39b9c7e215a315bf9d89ff8ddedc6780d6c48d2c6aadbc8a31"
     },
     {
       "path": "drivers/uke-adsp/src/uke_adsp_recovery.c",
@@ -381,13 +381,13 @@
     },
     {
       "path": "drivers/uke-adsp/tests/uke_adsp_host_test.c",
-      "size": 46312,
-      "sha256": "e600aec03ad24072cbcfb69db28f1a218126170a0cbb3738ecbe4cde3bbbf6bd"
+      "size": 47057,
+      "sha256": "01faf397db6b953df8d7eb93c2f736a5ba84d14c0193e436d3a3d325171cba3d"
     },
     {
       "path": "drivers/uke-adsp/uke_adsp.inf",
       "size": 1326,
-      "sha256": "8a10b0b26d727d48832edaad77b32643e4dd750e24e1f04c488b87c6095b828d"
+      "sha256": "2c4fa5bc5d408ecaac609668313bcc9b876d4fe5aaaa612eb145ebb4bc2485c0"
     },
     {
       "path": "drivers/uke-audio/README.md",

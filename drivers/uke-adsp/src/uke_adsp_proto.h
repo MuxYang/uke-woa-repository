@@ -416,6 +416,8 @@ UINT32 UkeAdspReadCrashReason(
     UINT32 outBufCap
 );
 
+UINT32 UkeAdspIsNonFatalUserPdCrash(UINT32 slaveVal, const char *crashReason);
+
 /* SMP2P (out=429 "master-kernel", in=443 "slave-kernel") */
 UINT32 UkeAdspSmp2pInit(
     UKE_ADSP_SMP2P_CTX *ctx,
