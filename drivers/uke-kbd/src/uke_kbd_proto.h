@@ -64,7 +64,8 @@ typedef uint64_t uke_u64;
 #define UKE_KBD_I2C_FRAME_HDR_LEN   3U
 #define UKE_KBD_I2C_CMD_WRITE_LEN   67U
 
-#define UKE_KBD_IRQ_CONFIRM_TICKS 8U
+#define UKE_KBD_IRQ_CONFIRM_TICKS   8U
+#define UKE_KBD_IRQ_FALLBACK_TICKS  4U
 
 static inline int UkeKbdIrqCheckNeeded(int attached, int latched, int lineHigh, int readFailed)
 {

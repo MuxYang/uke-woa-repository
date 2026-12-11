@@ -1146,6 +1146,13 @@ static VOID UkeKbdResetHealthProbeState(_In_ PUKE_KBD_CTX Ctx)
 static VOID UkeKbdSleepMs(_In_ ULONG Millis);
 static VOID UkeKbdQueryFirmwareVersion(_In_ PUKE_KBD_CTX Ctx);
 static VOID UkeKbdTryBootloaderFirmwareUpload(_In_ PUKE_KBD_CTX Ctx);
+static NTSTATUS UkeKbdSendHostCmd1(
+    _In_ PUKE_KBD_CTX Ctx,
+    _In_ uke_u8 Dst,
+    _In_ uke_u8 Target,
+    _In_ uke_u8 Cmd,
+    _In_ uke_u8 Val
+);
 
 static NTSTATUS UkeKbdSendRawCmdBuf(_In_ PUKE_KBD_CTX Ctx, _In_reads_(UKE_KBD_I2C_CMD_WRITE_LEN) const uke_u8 *Buf)
 {
@@ -1416,6 +1423,7 @@ static VOID UkeKbdRunMutualAuth(_In_ PUKE_KBD_CTX Ctx)
 
     /* Step 5: Send AUTH_STEP5 (0x33, hostToken[16]) back to keyboard */
     Ctx->LastAuthStep = 5U;
+    Ctx->LastAuthStep5Reply = 0U;
     if (!UkeKbdBuildAuthStep5Cmd(hostTok, Ctx->CmdWriteBuf, sizeof(Ctx->CmdWriteBuf))) {
         st = STATUS_INVALID_PARAMETER;
         goto Fail;
@@ -1424,8 +1432,19 @@ static VOID UkeKbdRunMutualAuth(_In_ PUKE_KBD_CTX Ctx)
     if (!NT_SUCCESS(st)) {
         goto Fail;
     }
-    UkeKbdSleepMs(20U);
-    (void)UkeKbdReadAndDispatchOnce(Ctx);
+    for (poll = 0U; poll < 8U && Ctx->LastAuthStep5Reply == 0U; ++poll) {
+        UkeKbdSleepMs(25U);
+        (void)UkeKbdReadAndDispatchOnce(Ctx);
+    }
+    /* Query Pogo status (0xA1 -> 0xA2) to refresh PogoRawStatus (expect 0x27 with Auth bit2=1). */
+    if (NT_SUCCESS(UkeKbdSendHostCmd1(Ctx, 0x31U, 0x38U, 0xA1U, 0x01U))) {
+        UkeKbdSleepMs(25U);
+        (void)UkeKbdReadAndDispatchOnce(Ctx);
+        if ((Ctx->LastPogoRawStatus & 0x04U) == 0U) {
+            UkeKbdSleepMs(25U);
+            (void)UkeKbdReadAndDispatchOnce(Ctx);
+        }
+    }
 
     Ctx->LastAuthStatus = STATUS_SUCCESS;
     InterlockedExchange(&Ctx->AuthCompleted, 1);
@@ -2667,11 +2686,14 @@ static VOID UkeKbdArmIrqGuard(_In_ PUKE_KBD_CTX Ctx, BOOLEAN Confirm, BOOLEAN Fa
             Ctx->IrqGuardTicks = 0;
             (void)ExCancelTimer(Ctx->HrPollTimer, NULL);
         } else if (Confirm ||
-                   (generation != Ctx->IrqGuardGeneration &&
+                   (Ctx->IrqGuardTicks == 0U &&
                     UkeKbdIrqCheckNeeded(TRUE, latched, high, Failed))) {
+            BOOLEAN sameGen = (generation == Ctx->IrqGuardGeneration);
             Ctx->IrqGuardGeneration = generation;
             Ctx->IrqGuardReadFailed = Failed;
-            Ctx->IrqGuardTicks = UKE_KBD_IRQ_CONFIRM_TICKS;
+            Ctx->IrqGuardTicks = (!Confirm && sameGen && !Failed)
+                ? UKE_KBD_IRQ_FALLBACK_TICKS
+                : UKE_KBD_IRQ_CONFIRM_TICKS;
             (void)ExSetTimer(Ctx->HrPollTimer, -40000LL, 0LL, NULL);
         }
     }
@@ -2841,6 +2863,10 @@ static VOID UkeKbdScheduleDeadlines(_In_ PUKE_KBD_CTX Ctx)
             UkeKbdConsiderDeadline(&deadline, last != 0 ? (ULONGLONG)last + UKE_KBD_ACTIVATION_RETRY_INTERVAL_100NS : now);
         }
         if (Ctx->HostInitDone != 0 && Ctx->PogoConnected != 0) {
+            if (Ctx->TlmmPin116 != NULL && Ctx->IrqGuardTicks == 0U) {
+                /* 1 Hz lightweight TLMM pin 116 sentinel catches latched/low IRQs while idle. */
+                UkeKbdConsiderDeadline(&deadline, now + 10000000ULL);
+            }
             if (Ctx->AuthCompleted == 0 && Ctx->AuthRetryCount < UKE_KBD_AUTH_RETRY_MAX) {
                 last = InterlockedCompareExchange64(&Ctx->LastAuthTick, 0, 0);
                 UkeKbdConsiderDeadline(&deadline, last != 0 ? (ULONGLONG)last + UKE_KBD_AUTH_RETRY_INTERVAL_100NS : now);
