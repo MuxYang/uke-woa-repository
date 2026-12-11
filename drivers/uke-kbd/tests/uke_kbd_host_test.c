@@ -56,11 +56,11 @@ static void TestIdleSettlePartialReplies(int *passCount, int *failCount)
      * the two-failure MCU reset threshold.
      */
     for (i = 0; i < 3; ++i) {
-        failures = UkeKbdIdleSettle(1, pending, authCompleted, failures, &pending);
+        failures = UkeKbdIdleSettle(1, pending, 1, authCompleted, failures, &pending);
         action = UkeKbdIdleRecoveryStep(pending, 1, failures);
         pending = 1;       /* the re-auth attempt is now in flight */
         authCompleted = 0; /* step 3 never completed */
-        failures = UkeKbdIdleSettle(0, pending, authCompleted, failures, &pending);
+        failures = UkeKbdIdleSettle(0, pending, 1, authCompleted, failures, &pending);
     }
 
     ok = (failures >= (int)UKE_KBD_IDLE_RESET_AFTER_FAILURES) &&
@@ -68,18 +68,43 @@ static void TestIdleSettlePartialReplies(int *passCount, int *failCount)
     if (ok) { (*passCount)++; } else { (*failCount)++; }
 
     /* A partial reply alone must never clear the streak or the in-flight marker. */
-    failures = UkeKbdIdleSettle(0, 1, 0, 1, &pending);
+    failures = UkeKbdIdleSettle(0, 1, 1, 0, 1, &pending);
     ok = (failures == 1) && (pending == 1);
     if (ok) { (*passCount)++; } else { (*failCount)++; }
 
     /* Real authentication recovery clears both. */
-    failures = UkeKbdIdleSettle(0, 1, 1, 2, &pending);
+    failures = UkeKbdIdleSettle(0, 1, 1, 1, 2, &pending);
     ok = (failures == 0) && (pending == 0);
     if (ok) { (*passCount)++; } else { (*failCount)++; }
 
     /* An armed sample resolves an in-flight attempt as exactly one failure. */
-    failures = UkeKbdIdleSettle(1, 1, 0, 0, &pending);
+    failures = UkeKbdIdleSettle(1, 1, 1, 0, 0, &pending);
     ok = (failures == 1) && (pending == 0);
+    if (ok) { (*passCount)++; } else { (*failCount)++; }
+
+    /* The timer may run repeatedly while the read worker is queued or blocked. */
+    failures = 0;
+    pending = 1;
+    for (i = 0; i < 4; ++i) {
+        failures = UkeKbdIdleSettle(1, pending, 0, 0, failures, &pending);
+    }
+    ok = (failures == 0) && (pending == 1) &&
+         (UkeKbdIdleRecoveryStep(pending, 1, failures) == UKE_KBD_IDLE_ACTION_NONE);
+    if (ok) { (*passCount)++; } else { (*failCount)++; }
+
+    failures = UkeKbdIdleSettle(1, pending, 1, 0, failures, &pending);
+    ok = (failures == 1) && (pending == 0);
+    if (ok) { (*passCount)++; } else { (*failCount)++; }
+
+    /* Completion wins even if the last status frame still predates auth. */
+    failures = UkeKbdIdleSettle(1, 1, 0, 1, 1, &pending);
+    ok = (failures == 0) && (pending == 0);
+    if (ok) { (*passCount)++; } else { (*failCount)++; }
+
+    /* A subsequent fresh status with Auth clear remains observable as a loss. */
+    ok = (UkeKbdStatusAfterAuth(0x23U) == 0x27U) &&
+         ((UkeKbdStatusAfterAuth(0x23U) & 0x04U) != 0U) &&
+         ((0x23U & 0x04U) == 0U);
     if (ok) { (*passCount)++; } else { (*failCount)++; }
 }
 
@@ -1137,7 +1162,7 @@ int main(void)
         TestSlateModeLogic(&extPass, &extFail);
         TestNativeBacklightProto(&extPass, &extFail);
         TestWinCtrlBacklightCombo(&extPass, &extFail);
-        if (extFail != 0 || extPass != 42) {
+        if (extFail != 0 || extPass != 46) {
             printf("UKE_KBD_HOST_TEST=FAIL (extPass=%d extFail=%d)\n", extPass, extFail);
             return 1;
         }

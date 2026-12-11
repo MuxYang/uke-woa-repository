@@ -1036,8 +1036,8 @@
     },
     {
       "path": "drivers/uke-kbd/src/uke_kbd.c",
-      "size": 157494,
-      "sha256": "e2c16650c35398b29fbb5ac3fbf791ad50e4c2503a92e260286f18a1f53f003b"
+      "size": 158475,
+      "sha256": "849fd0f69f5df99a51671206633895a7f69416de4dc8abf013ef6cee571b5184"
     },
     {
       "path": "drivers/uke-kbd/src/uke_kbd_proto.c",
@@ -1046,13 +1046,13 @@
     },
     {
       "path": "drivers/uke-kbd/src/uke_kbd_proto.h",
-      "size": 17622,
-      "sha256": "3a2388c5bcbc3cf7ef5a8fd8a481a3c2c56ff710f10602a294ef84edc6bca6e6"
+      "size": 18072,
+      "sha256": "f5ed381b1689822f5b3df27b7d2c89d13c8836ac31a9f8180935591317f2c9d4"
     },
     {
       "path": "drivers/uke-kbd/tests/uke_kbd_host_test.c",
-      "size": 52549,
-      "sha256": "65465f00e6fd98cbdb959dc00430f849e2c46db6a2b49329689596dd59f397da"
+      "size": 53677,
+      "sha256": "7ab60a0425bb1cfd0370d56bc50847e9c528f61a228fe633f088f61a91c2999a"
     },
     {
       "path": "drivers/uke-kbd/uke_kbd.inf",

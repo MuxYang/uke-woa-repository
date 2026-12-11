@@ -195,6 +195,7 @@ typedef struct _UKE_KBD_CTX {
     volatile LONG64 LastLinkActivityTick; /* 100 ns interrupt time of the newest frame or ISR */
     volatile LONG   IdleAuthLostTicks;    /* consecutive watchdog samples with the Auth bit clear */
     volatile LONG   IdleRecoveryPending;  /* a gated recovery attempt is in flight */
+    volatile LONG   IdleRecoveryFinished; /* worker completed the queued attempt */
     volatile LONG   IdleResetPending;     /* deferred MCU reset pulse queued for the read worker */
     volatile LONG   IdleReauthFailures;   /* consecutive gated re-auth attempts that did not stick */
     volatile LONG64 LastIdleRecoveryTick; /* 100 ns interrupt time of the newest gated recovery */
@@ -1413,6 +1414,7 @@ static VOID UkeKbdRunMutualAuth(_In_ PUKE_KBD_CTX Ctx)
         Ctx->LastAuthStep = 5U;
         Ctx->LastAuthStatus = STATUS_SUCCESS;
         InterlockedExchange(&Ctx->AuthCompleted, 1);
+        Ctx->LastPogoRawStatus = UkeKbdStatusAfterAuth(Ctx->LastPogoRawStatus);
         InterlockedExchange(&Ctx->AuthRetryCount, 0);
         InterlockedIncrement(&Ctx->AuthSuccessCount);
         UkeKbdMarkDiagDirty(Ctx);
@@ -1456,6 +1458,7 @@ static VOID UkeKbdRunMutualAuth(_In_ PUKE_KBD_CTX Ctx)
 
     Ctx->LastAuthStatus = STATUS_SUCCESS;
     InterlockedExchange(&Ctx->AuthCompleted, 1);
+    Ctx->LastPogoRawStatus = UkeKbdStatusAfterAuth(Ctx->LastPogoRawStatus);
     InterlockedExchange(&Ctx->AuthRetryCount, 0);
     InterlockedIncrement(&Ctx->AuthSuccessCount);
     UkeKbdMarkDiagDirty(Ctx);
@@ -2093,6 +2096,7 @@ static VOID EvtReadWorkItem(_In_ WDFWORKITEM WorkItem)
     PUKE_KBD_CTX ctx = UkeKbdGetCtx(WdfWorkItemGetParentObject(WorkItem));
     ULONG iter;
     BOOLEAN requeue = FALSE;
+    BOOLEAN idleResetStarted = FALSE;
 
     UkeKbdWorkItemEnter(ctx);
 
@@ -2117,6 +2121,7 @@ static VOID EvtReadWorkItem(_In_ WDFWORKITEM WorkItem)
      * ReadLock may sample the status pin and pulse the reset pin.
      */
     if (InterlockedExchange(&ctx->IdleResetPending, 0) != 0) {
+        idleResetStarted = TRUE;
         UkeKbdSampleGpioStatusPin(ctx);
         UkeKbdPulseResetPin(ctx);
         InterlockedCompareExchange(&ctx->NeedReactivate, 1L, 0);
@@ -2125,6 +2130,9 @@ static VOID EvtReadWorkItem(_In_ WDFWORKITEM WorkItem)
 
     /* Watchdog/pogo-hotplug recovery is executed here at PASSIVE_LEVEL. */
     UkeKbdRunPendingReactivation(ctx);
+    if (idleResetStarted) {
+        InterlockedExchange(&ctx->IdleRecoveryFinished, 1);
+    }
 
     /*
      * A ROM reply or transient SPB failure interrupted initialization. The 1 Hz
@@ -2166,6 +2174,7 @@ static VOID EvtReadWorkItem(_In_ WDFWORKITEM WorkItem)
         InterlockedCompareExchange(&ctx->HostInitDone, 0, 0) != 0 &&
         InterlockedExchange(&ctx->AuthPending, 0) != 0) {
         UkeKbdRunMutualAuth(ctx);
+        InterlockedExchange(&ctx->IdleRecoveryFinished, 1);
     }
 
     if (InterlockedCompareExchange(&ctx->DeviceReady, 0, 0) != 0 &&
@@ -2844,6 +2853,7 @@ static BOOLEAN UkeKbdHealthWatchdog(_In_ PUKE_KBD_CTX Ctx)
         InterlockedExchange(&Ctx->InputStallTicks, 0);
         InterlockedExchange(&Ctx->IdleAuthLostTicks, 0);
         InterlockedExchange(&Ctx->IdleRecoveryPending, 0);
+        InterlockedExchange(&Ctx->IdleRecoveryFinished, 0);
         InterlockedExchange(&Ctx->IdleResetPending, 0);
         InterlockedExchange(&Ctx->IdleReauthFailures, 0);
         return FALSE;
@@ -2877,10 +2887,12 @@ static BOOLEAN UkeKbdHealthWatchdog(_In_ PUKE_KBD_CTX Ctx)
         settledFailures = UkeKbdIdleSettle(
             1,
             InterlockedCompareExchange(&Ctx->IdleRecoveryPending, 0, 0) != 0,
+            InterlockedCompareExchange(&Ctx->IdleRecoveryFinished, 0, 0) != 0,
             InterlockedCompareExchange(&Ctx->AuthCompleted, 0, 0) != 0,
             (int)InterlockedCompareExchange(&Ctx->IdleReauthFailures, 0, 0),
             &settledPending);
         InterlockedExchange(&Ctx->IdleRecoveryPending, settledPending);
+        if (settledPending == 0) InterlockedExchange(&Ctx->IdleRecoveryFinished, 0);
         InterlockedExchange(&Ctx->IdleReauthFailures, settledFailures);
 
         lastRecovery = InterlockedCompareExchange64(&Ctx->LastIdleRecoveryTick, 0, 0);
@@ -2899,6 +2911,7 @@ static BOOLEAN UkeKbdHealthWatchdog(_In_ PUKE_KBD_CTX Ctx)
             InterlockedExchange(&Ctx->AuthRetryCount, 0);
             InterlockedExchange(&Ctx->AuthPending, 1);
             InterlockedExchange(&Ctx->IdleRecoveryPending, 1);
+            InterlockedExchange(&Ctx->IdleRecoveryFinished, 0);
             InterlockedExchange64(&Ctx->LastIdleRecoveryTick, (LONG64)now);
             Ctx->IdleRecoveryCount++;
             Ctx->IdleRecoveryLastAction = (ULONG)UKE_KBD_IDLE_ACTION_REAUTH;
@@ -2916,6 +2929,7 @@ static BOOLEAN UkeKbdHealthWatchdog(_In_ PUKE_KBD_CTX Ctx)
              */
             InterlockedExchange(&Ctx->IdleResetPending, 1);
             InterlockedExchange(&Ctx->IdleRecoveryPending, 1);
+            InterlockedExchange(&Ctx->IdleRecoveryFinished, 0);
             InterlockedExchange64(&Ctx->LastIdleRecoveryTick, (LONG64)now);
             InterlockedExchange(&Ctx->IdleReauthFailures, 0);
             Ctx->IdleRecoveryCount++;
@@ -2934,10 +2948,12 @@ static BOOLEAN UkeKbdHealthWatchdog(_In_ PUKE_KBD_CTX Ctx)
         settledFailures = UkeKbdIdleSettle(
             0,
             InterlockedCompareExchange(&Ctx->IdleRecoveryPending, 0, 0) != 0,
+            InterlockedCompareExchange(&Ctx->IdleRecoveryFinished, 0, 0) != 0,
             InterlockedCompareExchange(&Ctx->AuthCompleted, 0, 0) != 0,
             (int)InterlockedCompareExchange(&Ctx->IdleReauthFailures, 0, 0),
             &settledPending);
         InterlockedExchange(&Ctx->IdleRecoveryPending, settledPending);
+        if (settledPending == 0) InterlockedExchange(&Ctx->IdleRecoveryFinished, 0);
         InterlockedExchange(&Ctx->IdleReauthFailures, settledFailures);
     }
 

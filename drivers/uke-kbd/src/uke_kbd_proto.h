@@ -155,6 +155,12 @@ static inline int UkeKbdIrqGuardStep(uke_u32 *remaining, int current, int unheal
 #define UKE_KBD_IDLE_REC_NONE 0
 #define UKE_KBD_IDLE_REC_ARM  1
 
+/* Successful host authentication supersedes an older unauthenticated status. */
+static inline unsigned UkeKbdStatusAfterAuth(unsigned rawStatus)
+{
+    return rawStatus | 0x04U;
+}
+
 static inline int UkeKbdIdleRecoveryArmed(int connected, int hostInitDone, int authBitLost,
                                           unsigned silentSeconds, unsigned authLostSeconds)
 {
@@ -191,6 +197,8 @@ static inline int UkeKbdIdleRecoveryStep(int inFlight, int intervalOk, int failu
 /*
  * Settle the gated idle/DRIPS bookkeeping for one watchdog sample.
  *
+ * finished != 0: the worker has completed the queued attempt. An unfinished
+ *                 attempt cannot be charged as a failure by the watchdog.
  * armed != 0: the gate is open, so the previous attempt is resolved before a new
  *             one starts. A restored Auth bit clears the streak; an attempt that
  *             never authenticated counts as one failure.
@@ -202,12 +210,16 @@ static inline int UkeKbdIdleRecoveryStep(int inFlight, int intervalOk, int failu
  *
  * Returns the updated failure streak and writes the new in-flight marker.
  */
-static inline int UkeKbdIdleSettle(int armed, int pending, int authCompleted,
+static inline int UkeKbdIdleSettle(int armed, int pending, int finished, int authCompleted,
                                    int failures, int *outPending)
 {
     if (authCompleted != 0) {
         *outPending = 0;
         return 0;
+    }
+    if (pending != 0 && finished == 0) {
+        *outPending = pending;
+        return failures;
     }
     if (armed != 0) {
         *outPending = 0;
