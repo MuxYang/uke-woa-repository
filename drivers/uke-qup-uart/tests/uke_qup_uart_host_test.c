@@ -70,7 +70,7 @@ static int TestControllerLookups(void)
     CHECK(UkeUartGetWrapClockSpec(0x00A8C000ULL, &wrap) == UKE_FALSE);
     CHECK(UkeUartLookupConfig(UKE_UART_UAR6_BASE_PHYS, NULL) == UKE_FALSE);
     CHECK(UKE_SE_IRQ_EN_MS_ONLY == 0x0000000CU);
-    CHECK(UKE_SE_HW_PARAM_FIFO_DEPTH_MASK == 0x0000003FU);
+    CHECK(UKE_SE_HW_PARAM_FIFO_DEPTH_MASK == 0x000000FFU);
     return 0;
 }
 

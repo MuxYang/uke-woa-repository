@@ -15,6 +15,7 @@ typedef struct _UKE_UFS_SG_FRAGMENT {
 typedef struct _UKE_UFS_DECODED_RESULT {
     uint8_t  Ocs;
     uint8_t  UpiuTransType;
+    uint8_t  UpiuFlags;
     uint8_t  UpiuResponse;
     uint8_t  ScsiStatus;
     uint32_t ResidualCount;
@@ -120,6 +121,31 @@ uint16_t UkeUfsEncodePrdtFromFragments(
  * ("dump=1", "dump=2", "hiber=1", "markdump=1", case-insensitive).
  * Returns 0 if normal mode, or non-zero dump mode (1=crash, 2=hiber, 3=mark).
  */
+typedef struct _UKE_UFS_CONFIG {
+    uint32_t HighSpeedGearMode; /* 3 or 4 (default 3) */
+    uint32_t HSSeries;          /* 1=Rate-A, 2=Rate-B (default 2) */
+    uint32_t NumLanes;          /* 1 or 2 (default 2) */
+    uint32_t ReadOnlyMode;      /* 1=reject write commands with DATA_PROTECT, 0=windowed R/W */
+    uint32_t SkipHsInit;        /* 1=stay in pre-negotiated PWM mode for debugging */
+    uint32_t TimeoutMs;         /* Command/UIC polling timeout during init */
+    uint32_t WriteAllowLun;     /* Pad 7 Windows user LUN (0) */
+    uint32_t WriteAllowStartLba;/* Inclusive start LBA for diagnostic write window (4 KiB blocks) */
+    uint32_t WriteAllowEndLba;  /* Inclusive end LBA for diagnostic write window */
+    uint32_t AutoHibern8IdleMs; /* 0 disables the controller idle timer */
+} UKE_UFS_CONFIG;
+
+#define UKE_UFS_DUMP_DATA_MAGIC   0x44534655u /* 'UFSD' */
+#define UKE_UFS_DUMP_DATA_VERSION 2u
+
+typedef struct _UKE_UFS_DUMP_PRIVATE_DATA {
+    uint32_t          Magic;
+    uint32_t          Version;
+    uint32_t          Size;
+    UKE_UFS_CONFIG Config;
+} UKE_UFS_DUMP_PRIVATE_DATA;
+
+int UkeUfsCopyDumpConfig(const UKE_UFS_DUMP_PRIVATE_DATA* data, UKE_UFS_CONFIG* config);
+
 uint8_t UkeUfsParseDumpArgumentString(const char* argString);
 
 void UkeUfsDecodeResponse(
@@ -128,6 +154,14 @@ void UkeUfsDecodeResponse(
     UKE_UFS_DECODED_RESULT* outResult
 );
 
+uint32_t UkeUfsEncodeAhit(uint32_t cap, uint32_t idleMs);
+int UkeUfsDmaRangeValid(uint64_t address, uint32_t length, uint32_t cap);
+int UkeUfsUnitHasWriteGeometry(const uint8_t* desc, uint32_t length, uint64_t endLba);
+int UkeUfsWriteWindowValid(uint32_t readOnlyMode, uint32_t lun, uint64_t start, uint64_t end);
+int UkeUfsValidateWriteTransfer(const uint8_t* cdb, uint8_t length, uint32_t bytes, uint32_t direction);
+uint32_t UkeUfsBuildDumpRwChunk(const uint8_t* cdb, uint8_t length, uint32_t totalBytes,
+                                uint32_t offset, uint32_t direction, uint8_t* chunkCdb);
+int UkeUfsIsSafeNonWriteCommand(uint8_t opcode);
 int UkeUfsIsWriteCommand(uint8_t cdbOpcode);
 
 int UkeUfsIsWriteAllowed(

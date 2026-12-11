@@ -342,3 +342,36 @@ int UkeUsbWcdVerifyDpAuxStatus(int lane, uke_u8 reg407)
     }
     return 0;
 }
+
+int UkeUsbIsXhciIrqWedged(
+    uke_u32 usbcmd,
+    uke_u32 usbsts,
+    uke_u32 gicdEnWord,
+    uke_u32 gicdPendWord,
+    uke_u32 gicdActWord,
+    uke_u32 intId
+)
+{
+    uke_u32 mask;
+
+    if (intId < 32U || intId >= 1020U) {
+        return 0;
+    }
+    if (usbcmd == 0xFFFFFFFFU || usbsts == 0xFFFFFFFFU ||
+        gicdEnWord == 0xFFFFFFFFU || gicdPendWord == 0xFFFFFFFFU || gicdActWord == 0xFFFFFFFFU) {
+        return 0;
+    }
+    if ((usbcmd & (UKE_USB_XHCI_USBCMD_RS | UKE_USB_XHCI_USBCMD_INTE)) !=
+        (UKE_USB_XHCI_USBCMD_RS | UKE_USB_XHCI_USBCMD_INTE)) {
+        return 0;
+    }
+    if ((usbsts & UKE_USB_XHCI_USBSTS_HCH) != 0U ||
+        (usbsts & UKE_USB_XHCI_USBSTS_EINT) == 0U) {
+        return 0;
+    }
+
+    mask = 1U << (intId & 31U);
+    return ((gicdEnWord & mask) != 0U &&
+            (gicdPendWord & mask) != 0U &&
+            (gicdActWord & mask) == 0U) ? 1 : 0;
+}

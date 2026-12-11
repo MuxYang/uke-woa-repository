@@ -175,10 +175,34 @@ typedef uint64_t uke_u64;
 #define UKE_USB_GCC_CBCR_CLK_OFF            (1U << 31U)
 
 #define UKE_USB_DWC3_BASE                   0x0A600000ULL
+#define UKE_USB_XHCI_MMIO_SPAN              0x00002000U
+#define UKE_USB_XHCI_RTSOFF_OFF             0x0018U
 #define UKE_USB_XHCI_USBCMD_OFF             0x0020U
 #define UKE_USB_XHCI_USBSTS_OFF             0x0024U
 #define UKE_USB_XHCI_PORTSC1_OFF            0x0420U
 #define UKE_USB_XHCI_PORTSC2_OFF            0x0430U
+#define UKE_USB_XHCI_ERDP0_REL_OFF          0x0038U
+#define UKE_USB_XHCI_USBCMD_RS              (1U << 0U)
+#define UKE_USB_XHCI_USBCMD_INTE            (1U << 2U)
+#define UKE_USB_XHCI_USBSTS_HCH             (1U << 0U)
+#define UKE_USB_XHCI_USBSTS_EINT            (1U << 3U)
+
+/* --- SM7675 GIC-600 Distributor (0x17100000) & USB xHCI GSIV 165 (SPI 133) --- */
+#define UKE_USB_GICD_BASE                   0x17100000ULL
+#define UKE_USB_GICD_SPAN                   0x00008000U
+#define UKE_USB_XHCI_GSIV                   165U
+#define UKE_USB_GICD_CTLR_OFF               0x0000U
+#define UKE_USB_GICD_CTLR_RWP               (1U << 31U)
+#define UKE_USB_GICD_IGROUPR_BASE           0x0080U
+#define UKE_USB_GICD_ISENABLER_BASE         0x0100U
+#define UKE_USB_GICD_ICENABLER_BASE         0x0180U
+#define UKE_USB_GICD_ISPENDR_BASE           0x0200U
+#define UKE_USB_GICD_ICPENDR_BASE           0x0280U
+#define UKE_USB_GICD_ISACTIVER_BASE         0x0300U
+#define UKE_USB_GICD_ICACTIVER_BASE         0x0380U
+#define UKE_USB_GICD_IPRIORITYR_BASE        0x0400U
+#define UKE_USB_GICD_ICFGR_BASE             0x0C00U
+#define UKE_USB_GICD_IROUTER_BASE           0x6000U
 #define UKE_USB_DWC3_GRXTHRCFG_OFF          0xC10CU
 #define UKE_USB_DWC3_GCTL_OFF               0xC110U
 #define UKE_USB_DWC3_GUSB2PHYCFG_OFF        0xC200U
@@ -189,8 +213,8 @@ typedef uint64_t uke_u64;
 
 #define UKE_USB_DWC3_GCTL_PRTCAP_MASK       (0x3U << 12U)
 #define UKE_USB_DWC3_GCTL_PRTCAP_HOST       (0x1U << 12U)
-#define UKE_USB_DWC3_GCTL_DSBLCLKGTNG       (1U << 5U)
-#define UKE_USB_DWC3_GCTL_U2EXIT_LFPS       (1U << 6U)
+#define UKE_USB_DWC3_GCTL_DSBLCLKGTNG       (1U << 0U)
+#define UKE_USB_DWC3_GCTL_U2EXIT_LFPS       (1U << 2U)
 #define UKE_USB_DWC3_GUSB2PHYCFG_SUSPHY     (1U << 6U)
 #define UKE_USB_DWC3_GUSB2PHYCFG_ENBLSLPM   (1U << 8U)
 #define UKE_USB_DWC3_GUSB3PIPECTL_UXEXIT    (1U << 10U)
@@ -287,3 +311,11 @@ void UkeUsbEvalDwc3HostQuirks(
     UKE_USB_DWC3_QUIRK_EVAL *outEval
 );
 int UkeUsbWcdVerifyDpAuxStatus(int lane, uke_u8 reg407);
+int UkeUsbIsXhciIrqWedged(
+    uke_u32 usbcmd,
+    uke_u32 usbsts,
+    uke_u32 gicdEnWord,
+    uke_u32 gicdPendWord,
+    uke_u32 gicdActWord,
+    uke_u32 intId
+);

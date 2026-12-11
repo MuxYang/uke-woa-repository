@@ -9,7 +9,7 @@ Signature   = "$WINDOWS NT$"
 Class       = SCSIAdapter
 ClassGuid   = {4D36E97B-E325-11CE-BFC1-08002BE10318}
 Provider    = %ProviderName%
-DriverVer   = 12/06/2026,1.0.0.5
+DriverVer   = 12/11/2026,1.0.0.11
 CatalogFile = uke_ufs.cat
 PnpLockdown = 1
 
@@ -70,6 +70,7 @@ HKR, "Parameters\Device", "ReadOnlyMode",      0x00010003, 1
 HKR, "Parameters\Device", "WriteAllowLun",     0x00010003, 0
 HKR, "Parameters\Device", "WriteAllowStartLba",0x00010003, 0
 HKR, "Parameters\Device", "WriteAllowEndLba",  0x00010003, 0
+HKR, "Parameters\Device", "AutoHibern8IdleMs",0x00010003, 150
 
 [Strings]
 ProviderName       = "UKE WoA Project"

@@ -42,18 +42,6 @@ FORCEINLINE VOID UkeUfsMemBarrier(VOID) {
 extern "C" {
 #endif
 
-typedef struct _UKE_UFS_CONFIG {
-    ULONG HighSpeedGearMode; /* 3 or 4 (default 3) */
-    ULONG HSSeries;          /* 1=Rate-A, 2=Rate-B (default 2) */
-    ULONG NumLanes;          /* 1 or 2 (default 2) */
-    ULONG ReadOnlyMode;      /* 1=reject write commands with DATA_PROTECT, 0=normal/windowed R/W */
-    ULONG SkipHsInit;        /* 1=stay in pre-negotiated PWM mode for debugging */
-    ULONG TimeoutMs;         /* Command/UIC polling timeout during init */
-    ULONG WriteAllowLun;     /* LUN allowed when WriteAllowEndLba > WriteAllowStartLba */
-    ULONG WriteAllowStartLba;/* Inclusive start LBA for diagnostic write window (4 KiB blocks) */
-    ULONG WriteAllowEndLba;  /* Inclusive end LBA for diagnostic write window (0=unwindowed when ReadOnlyMode=0) */
-} UKE_UFS_CONFIG;
-
 typedef struct _UKE_UFS_TELEMETRY {
     ULONG Magic;
     ULONG Version;
@@ -99,18 +87,8 @@ typedef struct _UKE_UFS_SRB_EXT {
     UCHAR   CdbOpcode;
     UCHAR   Lun;
     UCHAR   ReservedPad[3];
-    ULONG   BounceBytes;
+    PVOID   MappedBuffer;
 } UKE_UFS_SRB_EXT, *PUKE_UFS_SRB_EXT;
-
-#define UKE_UFS_DUMP_DATA_MAGIC   0x44534655u /* 'UFSD' */
-#define UKE_UFS_DUMP_DATA_VERSION 1u
-
-typedef struct _UKE_UFS_DUMP_PRIVATE_DATA {
-    ULONG          Magic;
-    ULONG          Version;
-    ULONG          Size;
-    UKE_UFS_CONFIG Config;
-} UKE_UFS_DUMP_PRIVATE_DATA, *PUKE_UFS_DUMP_PRIVATE_DATA;
 
 typedef struct _UKE_UFS_EXTENSION {
     PVOID               MmioBase;
@@ -118,16 +96,18 @@ typedef struct _UKE_UFS_EXTENSION {
     BOOLEAN             AdapterReady;
     BOOLEAN             InReset;
     UCHAR               DumpMode;        /* 0=normal, non-zero=crash/hiber/mark/resume */
-    UCHAR               Reserved;
+    BOOLEAN             ControllerStopped;
+    BOOLEAN             WriteGeometryValid;
 
     ULONG               MaxScsiSlots;    /* 31 in normal mode, 1 in dump mode */
     ULONG               InternalSlot;    /* 31 in normal mode, 0 in dump mode */
-    ULONG               PoolBytes;       /* 136 KiB in normal mode, 12 KiB (<=32 KiB) in dump mode */
+    ULONG               PoolBytes;       /* normal or dump common-buffer allocation */
     ULONG               MaxTransferLength;
 
     UKE_UFS_CONFIG      Config;
     UKE_UFS_TELEMETRY   Telemetry;
     UKE_UFS_DUMP_PRIVATE_DATA DumpData;
+    UKE_UFS_SRB_EXT      DumpSrb;
 
     /* Uncached DMA buffers aligned to 4 KiB */
     PVOID               RawUncachedBase;
@@ -137,13 +117,16 @@ typedef struct _UKE_UFS_EXTENSION {
     UKE_UFSHCI_UTMRD*   Utmrl;
     UKE_UFS_UCD_SLOT*   Ucds;
     UINT64              UcdsPhysBase;
+    PUCHAR              DumpBounceVirt;
+    UINT64              DumpBouncePhys;
     PUCHAR              RpmbBounceVirt;  /* 16 KiB normal-mode-only RPMB bounce (NULL in dump mode) */
     UINT64              RpmbBouncePhys;
 
     /* Active SCSI slots (0..MaxScsiSlots - 1) synchronized by StorPort StartIo/ISR */
     volatile ULONG      ActiveSlotMask;
+    volatile BOOLEAN    InternalSlotBusy;
     UCHAR               NextTaskTag;
-    UCHAR               Reserved2[3];
+    UCHAR               Reserved2[2];
     PVOID               SlotSrbs[UFS_MAX_TRD_SLOTS];
 } UKE_UFS_EXTENSION, *PUKE_UFS_EXTENSION;
 
@@ -159,6 +142,10 @@ VOID UkeUfsInitDefaultConfig(_In_ PUKE_UFS_EXTENSION Ext, _In_ BOOLEAN IsDumpMod
 VOID UkeUfsSanitizeConfig(_In_ PUKE_UFS_EXTENSION Ext);
 VOID UkeUfsReadConfig(_In_ PUKE_UFS_EXTENSION Ext);
 VOID UkeUfsSaveTelemetry(_In_ PUKE_UFS_EXTENSION Ext, _In_ BOOLEAN AtPassive);
+BOOLEAN UkeUfsCanWriteLun(_In_ PUKE_UFS_EXTENSION Ext, _In_ UCHAR Lun);
+VOID UkeUfsDisableAhit(_In_ PUKE_UFS_EXTENSION Ext);
+BOOLEAN UkeUfsWaitDoorbell(_In_ PUKE_UFS_EXTENSION Ext, _In_ ULONG Mask, _In_ ULONG TimeoutUs);
+BOOLEAN UkeUfsStopController(_In_ PUKE_UFS_EXTENSION Ext);
 BOOLEAN UkeUfsSyncCacheLun(_In_ PUKE_UFS_EXTENSION Ext, _In_ UCHAR Lun);
 BOOLEAN UkeUfsSendTaskMgmt(_In_ PUKE_UFS_EXTENSION Ext, _In_ UCHAR Lun, _In_ UCHAR TmFunc, _In_ UCHAR TargetTaskTag);
 ULONG UkeUfsRpmbGetInfo(_In_ PUKE_UFS_EXTENSION Ext, _Out_ UKE_UFS_RPMB_INFO_DATA* OutInfo);

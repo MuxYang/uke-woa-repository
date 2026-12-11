@@ -13,6 +13,7 @@
 
 #include "uke_usb_phy_hw.h"
 #include "uke_usb_phy_ioctl.h"
+#include "../../uke-adsp/src/uke_adsp_idle.h"
 #include "../../common/tier3_km/uke_km_arb_client.h"
 #include "../../common/tier3_km/uke_km_spmi_client.h"
 
@@ -26,12 +27,19 @@ static const GUID GUID_UKE_USB_HOST_CONTROLLER = {
     0x3ABF6F2DU, 0x71C4U, 0x462AU, { 0x8AU, 0x92U, 0x1EU, 0x68U, 0x61U, 0xE6U, 0xAFU, 0x27U }
 };
 
+static const GUID kConsoleDisplayState = {
+    0x6fe69556u, 0x704au, 0x47a0u, {0x8fu, 0x24u, 0xc2u, 0x8du, 0x93u, 0x6fu, 0xdau, 0x47u}
+};
+
 #define UKE_USB_PHY_POOL_TAG        'puKU'
 #define UKE_USB_PHY_REG_MAX_CHARS   191U
 #define UKE_USB_PHY_SPB_TIMEOUT_MS  1500U
 #define UKE_USB_PHY_GPIO_TIMEOUT_MS 1000U
 #define UKE_USB_DWC3_GUARD_PERIOD_MS 2000U
 #define UKE_USB_TYPEC_POLL_MS       1000U
+
+
+#define UKE_USB_TYPEC_DISPLAY_OFF_MS 5000U
 
 enum {
     UKE_USB_STEP_DRIVER_ENTRY    = 1,
@@ -52,6 +60,10 @@ typedef struct _UKE_USB_PHY_CTX {
     WDFWORKITEM        TypecWorkItem;
     WDFTIMER           GuardTimer;
     WDFTIMER           TypecTimer;
+    PVOID              DisplayRegistration;
+    PCALLBACK_OBJECT   PmicNotification;
+    PVOID              PmicNotificationRegistration;
+    BOOLEAN            DisplayOff;
     PVOID              UsbHostNotifyHandle;
     volatile LONG      DeviceReady;
     volatile LONG      PendingPnpReapply;
@@ -61,6 +73,13 @@ typedef struct _UKE_USB_PHY_CTX {
     volatile ULONG    *Dwc3CorePage;
     volatile ULONG    *QscratchPage;
     volatile ULONG    *QmpPhyPage;
+    volatile ULONG    *TcsrClkRefPage;
+    volatile ULONG    *TlmmGpio122Page;
+    volatile ULONG    *HsphyPage;
+    volatile ULONG    *EudEnablePage;
+    volatile ULONG    *EudDetectPage;
+    volatile ULONG    *XhciCapPage;
+    volatile ULONG    *GicdPage;
     UKE_SPMI_CLIENT_SESSION TypecSpmi;
     BOOLEAN            InitialGrxLogged;
     ULONG              Dwc3GrxThrCfgInitial;
@@ -77,6 +96,11 @@ typedef struct _UKE_USB_PHY_CTX {
     ULONG              TypecOrientSwitchCount;
     ULONG              TypecLastMiscSts;
     ULONG              TypecPollSkipCount;
+    ULONG              XhciIrqHealCount;
+    ULONG              XhciIrqHealClearedCount;
+    ULONG              XhciIrqLastBeforeSts;
+    ULONG              XhciIrqLastAfterSts;
+    ULONG              XhciIrqLastRouterLo;
 
     BOOLEAN            HasI2cConn;
     LARGE_INTEGER      I2cConnId;
@@ -171,10 +195,19 @@ static VOID UkeUsbWriteParamDword(_In_ PCWSTR ValueName, _In_ ULONG Value)
 
     RtlInitUnicodeString(&paramsSubkey, L"Parameters");
     InitializeObjectAttributes(&oaParams, &paramsSubkey, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, svcKey, NULL);
-    status = ZwCreateKey(&paramsKey, KEY_SET_VALUE, &oaParams, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
+    status = ZwCreateKey(&paramsKey, KEY_CREATE_SUB_KEY | KEY_SET_VALUE, &oaParams, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
     if (NT_SUCCESS(status)) {
-        RtlInitUnicodeString(&uValName, ValueName);
-        (void)ZwSetValueKey(paramsKey, &uValName, 0, REG_DWORD, &Value, (ULONG)sizeof(Value));
+        HANDLE diagKey = NULL;
+        UNICODE_STRING diagSubkey;
+        OBJECT_ATTRIBUTES oaDiag;
+        RtlInitUnicodeString(&diagSubkey, L"Diag");
+        InitializeObjectAttributes(&oaDiag, &diagSubkey, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, paramsKey, NULL);
+        status = ZwCreateKey(&diagKey, KEY_SET_VALUE, &oaDiag, 0, NULL, REG_OPTION_VOLATILE, NULL);
+        if (NT_SUCCESS(status)) {
+            RtlInitUnicodeString(&uValName, ValueName);
+            (void)ZwSetValueKey(diagKey, &uValName, 0, REG_DWORD, &Value, (ULONG)sizeof(Value));
+            ZwClose(diagKey);
+        }
         ZwClose(paramsKey);
     }
     ZwClose(svcKey);
@@ -210,10 +243,19 @@ static VOID UkeUsbWriteParamAsciiAsSz(_In_ PCWSTR ValueName, _In_reads_(Len) con
     }
     RtlInitUnicodeString(&paramsSubkey, L"Parameters");
     InitializeObjectAttributes(&oaParams, &paramsSubkey, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, svcKey, NULL);
-    status = ZwCreateKey(&paramsKey, KEY_SET_VALUE, &oaParams, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
+    status = ZwCreateKey(&paramsKey, KEY_CREATE_SUB_KEY | KEY_SET_VALUE, &oaParams, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
     if (NT_SUCCESS(status)) {
-        RtlInitUnicodeString(&uValName, ValueName);
-        (void)ZwSetValueKey(paramsKey, &uValName, 0, REG_SZ, wbuf, (n + 1U) * (ULONG)sizeof(WCHAR));
+        HANDLE diagKey = NULL;
+        UNICODE_STRING diagSubkey;
+        OBJECT_ATTRIBUTES oaDiag;
+        RtlInitUnicodeString(&diagSubkey, L"Diag");
+        InitializeObjectAttributes(&oaDiag, &diagSubkey, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, paramsKey, NULL);
+        status = ZwCreateKey(&diagKey, KEY_SET_VALUE, &oaDiag, 0, NULL, REG_OPTION_VOLATILE, NULL);
+        if (NT_SUCCESS(status)) {
+            RtlInitUnicodeString(&uValName, ValueName);
+            (void)ZwSetValueKey(diagKey, &uValName, 0, REG_SZ, wbuf, (n + 1U) * (ULONG)sizeof(WCHAR));
+            ZwClose(diagKey);
+        }
         ZwClose(paramsKey);
     }
     ZwClose(svcKey);
@@ -700,6 +742,9 @@ static NTSTATUS UkeUsbRouteWcdDpAuxLocked(
     if (OutReg407 != NULL) {
         *OutReg407 = 0U;
     }
+    if (Lane >= 0 && Lane != 0 && Lane != 1) {
+        return STATUS_INVALID_PARAMETER;
+    }
     if (!Ctx->HasI2cConn) {
         return STATUS_DEVICE_NOT_CONNECTED;
     }
@@ -801,14 +846,70 @@ static VOID UkeUsbEnsureDwc3PagesMapped(_Inout_ PUKE_USB_PHY_CTX Ctx)
     }
     if (Ctx->QmpPhyPage == NULL) {
         pa.QuadPart = (LONGLONG)UKE_USB_QMP_PHY_BASE;
-        Ctx->QmpPhyPage = (volatile ULONG *)MmMapIoSpaceEx(pa, 0x2000U, PAGE_READWRITE | PAGE_NOCACHE);
+        Ctx->QmpPhyPage = (volatile ULONG *)MmMapIoSpaceEx(pa, UKE_USB_QMP_PHY_SPAN, PAGE_READWRITE | PAGE_NOCACHE);
+    }
+    if (Ctx->TcsrClkRefPage == NULL) {
+        pa.QuadPart = (LONGLONG)UKE_USB_TCSR_CLKREF_PAGE;
+        Ctx->TcsrClkRefPage = (volatile ULONG *)MmMapIoSpaceEx(pa, 0x1000U, PAGE_READWRITE | PAGE_NOCACHE);
+    }
+    if (Ctx->TlmmGpio122Page == NULL) {
+        pa.QuadPart = (LONGLONG)UKE_USB_TLMM_GPIO122_PAGE;
+        Ctx->TlmmGpio122Page = (volatile ULONG *)MmMapIoSpaceEx(pa, 0x1000U, PAGE_READONLY | PAGE_NOCACHE);
+    }
+    if (Ctx->HsphyPage == NULL) {
+        pa.QuadPart = (LONGLONG)UKE_USB_HSPHY_BASE;
+        Ctx->HsphyPage = (volatile ULONG *)MmMapIoSpaceEx(pa, UKE_USB_HSPHY_SPAN, PAGE_READONLY | PAGE_NOCACHE);
+    }
+    if (Ctx->EudEnablePage == NULL) {
+        pa.QuadPart = (LONGLONG)0x088E2000ULL;
+        Ctx->EudEnablePage = (volatile ULONG *)MmMapIoSpaceEx(pa, 0x1000U, PAGE_READONLY | PAGE_NOCACHE);
+    }
+    if (Ctx->EudDetectPage == NULL) {
+        pa.QuadPart = (LONGLONG)0x0C278000ULL;
+        Ctx->EudDetectPage = (volatile ULONG *)MmMapIoSpaceEx(pa, 0x1000U, PAGE_READONLY | PAGE_NOCACHE);
+    }
+    if (Ctx->XhciCapPage == NULL) {
+        pa.QuadPart = (LONGLONG)UKE_USB_DWC3_BASE;
+        Ctx->XhciCapPage = (volatile ULONG *)MmMapIoSpaceEx(pa, UKE_USB_XHCI_MMIO_SPAN, PAGE_READONLY | PAGE_NOCACHE);
+    }
+    if (Ctx->GicdPage == NULL) {
+        pa.QuadPart = (LONGLONG)UKE_USB_GICD_BASE;
+        Ctx->GicdPage = (volatile ULONG *)MmMapIoSpaceEx(pa, UKE_USB_GICD_SPAN, PAGE_READWRITE | PAGE_NOCACHE);
     }
 }
 
 static VOID UkeUsbUnmapDwc3Pages(_Inout_ PUKE_USB_PHY_CTX Ctx)
 {
+    if (Ctx->GicdPage != NULL) {
+        MmUnmapIoSpace((PVOID)Ctx->GicdPage, UKE_USB_GICD_SPAN);
+        Ctx->GicdPage = NULL;
+    }
+    if (Ctx->XhciCapPage != NULL) {
+        MmUnmapIoSpace((PVOID)Ctx->XhciCapPage, UKE_USB_XHCI_MMIO_SPAN);
+        Ctx->XhciCapPage = NULL;
+    }
+    if (Ctx->EudDetectPage != NULL) {
+        MmUnmapIoSpace((PVOID)Ctx->EudDetectPage, 0x1000U);
+        Ctx->EudDetectPage = NULL;
+    }
+    if (Ctx->EudEnablePage != NULL) {
+        MmUnmapIoSpace((PVOID)Ctx->EudEnablePage, 0x1000U);
+        Ctx->EudEnablePage = NULL;
+    }
+    if (Ctx->HsphyPage != NULL) {
+        MmUnmapIoSpace((PVOID)Ctx->HsphyPage, UKE_USB_HSPHY_SPAN);
+        Ctx->HsphyPage = NULL;
+    }
+    if (Ctx->TlmmGpio122Page != NULL) {
+        MmUnmapIoSpace((PVOID)Ctx->TlmmGpio122Page, 0x1000U);
+        Ctx->TlmmGpio122Page = NULL;
+    }
+    if (Ctx->TcsrClkRefPage != NULL) {
+        MmUnmapIoSpace((PVOID)Ctx->TcsrClkRefPage, 0x1000U);
+        Ctx->TcsrClkRefPage = NULL;
+    }
     if (Ctx->QmpPhyPage != NULL) {
-        MmUnmapIoSpace((PVOID)Ctx->QmpPhyPage, 0x2000U);
+        MmUnmapIoSpace((PVOID)Ctx->QmpPhyPage, UKE_USB_QMP_PHY_SPAN);
         Ctx->QmpPhyPage = NULL;
     }
     if (Ctx->Dwc3CorePage != NULL) {
@@ -930,12 +1031,12 @@ static BOOLEAN UkeUsbEnforceDwc3QuirksLocked(_Inout_ PUKE_USB_PHY_CTX Ctx, _In_ 
 /* --- Step 4: Verify TCSR Clock Refs, TLMM GPIO 122, QMP PHY & Read-Only DWC3/xHCI Snapshot --- */
 static VOID UkeUsbRefreshPhyAndControllerTelemetry(_Inout_ PUKE_USB_PHY_CTX Ctx, _In_ BOOLEAN EnforceClkRef)
 {
-    PHYSICAL_ADDRESS pa;
     volatile ULONG *page;
 
+    UkeUsbEnsureDwc3PagesMapped(Ctx);
+
     /* TCSR USB2 / USB3 clock ref enables */
-    pa.QuadPart = (LONGLONG)UKE_USB_TCSR_CLKREF_PAGE;
-    page = (volatile ULONG *)MmMapIoSpaceEx(pa, 0x1000U, PAGE_READWRITE | PAGE_NOCACHE);
+    page = Ctx->TcsrClkRefPage;
     if (page != NULL) {
         ULONG usb2 = READ_REGISTER_ULONG(&page[UKE_USB_TCSR_USB2_CLKREF_OFF / 4U]);
         ULONG usb3 = READ_REGISTER_ULONG(&page[UKE_USB_TCSR_USB3_CLKREF_OFF / 4U]);
@@ -953,29 +1054,21 @@ static VOID UkeUsbRefreshPhyAndControllerTelemetry(_Inout_ PUKE_USB_PHY_CTX Ctx,
         }
         Ctx->Status.TcsrUsb2ClkRef = usb2;
         Ctx->Status.TcsrUsb3ClkRef = usb3;
-        MmUnmapIoSpace((PVOID)page, 0x1000U);
     }
 
     /* TLMM GPIO 122 (usb0_phy_ps) readback */
-    pa.QuadPart = (LONGLONG)UKE_USB_TLMM_GPIO122_PAGE;
-    page = (volatile ULONG *)MmMapIoSpaceEx(pa, 0x1000U, PAGE_READWRITE | PAGE_NOCACHE);
-    if (page != NULL) {
-        Ctx->Status.Gpio122Cfg = READ_REGISTER_ULONG(&page[0]);
-        MmUnmapIoSpace((PVOID)page, 0x1000U);
+    if (Ctx->TlmmGpio122Page != NULL) {
+        Ctx->Status.Gpio122Cfg = READ_REGISTER_ULONG(&Ctx->TlmmGpio122Page[0]);
     }
 
     /* QMP USB3 Combo PHY read-only status */
-    pa.QuadPart = (LONGLONG)UKE_USB_QMP_PHY_BASE;
-    page = (volatile ULONG *)MmMapIoSpaceEx(pa, UKE_USB_QMP_PHY_SPAN, PAGE_READONLY | PAGE_NOCACHE);
-    if (page != NULL) {
-        Ctx->Status.QmpTypecStatus = READ_REGISTER_ULONG(&page[UKE_USB_QMP_COM_TYPEC_STATUS / 4U]);
-        Ctx->Status.QmpPcsStatus   = READ_REGISTER_ULONG(&page[UKE_USB_QMP_PCS_STATUS / 4U]);
-        MmUnmapIoSpace((PVOID)page, UKE_USB_QMP_PHY_SPAN);
+    if (Ctx->QmpPhyPage != NULL) {
+        Ctx->Status.QmpTypecStatus = READ_REGISTER_ULONG(&Ctx->QmpPhyPage[UKE_USB_QMP_COM_TYPEC_STATUS / 4U]);
+        Ctx->Status.QmpPcsStatus   = READ_REGISTER_ULONG(&Ctx->QmpPhyPage[UKE_USB_QMP_PCS_STATUS / 4U]);
     }
 
     /* eUSB2 HSPHY (hsphy@0x088E3000) read-only state snapshot */
-    pa.QuadPart = (LONGLONG)UKE_USB_HSPHY_BASE;
-    page = (volatile ULONG *)MmMapIoSpaceEx(pa, UKE_USB_HSPHY_SPAN, PAGE_READONLY | PAGE_NOCACHE);
+    page = Ctx->HsphyPage;
     if (page != NULL) {
         UkeUsbWriteParamDword(L"HsphyReg50", READ_REGISTER_ULONG(&page[0x50U / 4U]));
         UkeUsbWriteParamDword(L"HsphyReg54", READ_REGISTER_ULONG(&page[0x54U / 4U]));
@@ -990,21 +1083,14 @@ static VOID UkeUsbRefreshPhyAndControllerTelemetry(_Inout_ PUKE_USB_PHY_CTX Ctx,
         UkeUsbWriteParamDword(L"HsphyReg94", READ_REGISTER_ULONG(&page[0x94U / 4U]));
         UkeUsbWriteParamDword(L"HsphyReg9C", READ_REGISTER_ULONG(&page[0x9CU / 4U]));
         UkeUsbWriteParamDword(L"HsphyRegA8", READ_REGISTER_ULONG(&page[0xA8U / 4U]));
-        MmUnmapIoSpace((PVOID)page, UKE_USB_HSPHY_SPAN);
     }
 
     /* EUD detect/enable read-only snapshot (hsphy@88e3000 DTS reg: 0x088E2000 & 0x0C278000) */
-    pa.QuadPart = (LONGLONG)0x088E2000ULL;
-    page = (volatile ULONG *)MmMapIoSpaceEx(pa, 0x1000U, PAGE_READONLY | PAGE_NOCACHE);
-    if (page != NULL) {
-        UkeUsbWriteParamDword(L"EudEnableReg", READ_REGISTER_ULONG(&page[0]));
-        MmUnmapIoSpace((PVOID)page, 0x1000U);
+    if (Ctx->EudEnablePage != NULL) {
+        UkeUsbWriteParamDword(L"EudEnableReg", READ_REGISTER_ULONG(&Ctx->EudEnablePage[0]));
     }
-    pa.QuadPart = (LONGLONG)0x0C278000ULL;
-    page = (volatile ULONG *)MmMapIoSpaceEx(pa, 0x1000U, PAGE_READONLY | PAGE_NOCACHE);
-    if (page != NULL) {
-        UkeUsbWriteParamDword(L"EudDetectReg", READ_REGISTER_ULONG(&page[0]));
-        MmUnmapIoSpace((PVOID)page, 0x1000U);
+    if (Ctx->EudDetectPage != NULL) {
+        UkeUsbWriteParamDword(L"EudDetectReg", READ_REGISTER_ULONG(&Ctx->EudDetectPage[0]));
     }
 
     if (!UkeUsbIsControllerPoweredAndClocked(Ctx)) {
@@ -1012,14 +1098,12 @@ static VOID UkeUsbRefreshPhyAndControllerTelemetry(_Inout_ PUKE_USB_PHY_CTX Ctx,
     }
 
     /* xHCI live port/command telemetry (read-only) */
-    pa.QuadPart = (LONGLONG)UKE_USB_DWC3_BASE;
-    page = (volatile ULONG *)MmMapIoSpaceEx(pa, 0x1000U, PAGE_READONLY | PAGE_NOCACHE);
+    page = Ctx->XhciCapPage;
     if (page != NULL) {
         Ctx->Status.XhciUsbCmd  = READ_REGISTER_ULONG(&page[UKE_USB_XHCI_USBCMD_OFF / 4U]);
         Ctx->Status.XhciUsbSts  = READ_REGISTER_ULONG(&page[UKE_USB_XHCI_USBSTS_OFF / 4U]);
         Ctx->Status.XhciPortSc1 = READ_REGISTER_ULONG(&page[UKE_USB_XHCI_PORTSC1_OFF / 4U]);
         Ctx->Status.XhciPortSc2 = READ_REGISTER_ULONG(&page[UKE_USB_XHCI_PORTSC2_OFF / 4U]);
-        MmUnmapIoSpace((PVOID)page, 0x1000U);
     }
 
     (void)UkeUsbEnforceDwc3QuirksLocked(Ctx, EnforceClkRef);
@@ -1078,6 +1162,11 @@ static VOID UkeUsbPublishQuirkTelemetry(_In_ const UKE_USB_PHY_CTX *Ctx)
     UkeUsbWriteParamDword(L"TypecOrientSwitchCount", Ctx->TypecOrientSwitchCount);
     UkeUsbWriteParamDword(L"TypecLastMiscSts",       Ctx->TypecLastMiscSts);
     UkeUsbWriteParamDword(L"TypecPollSkipCount",     Ctx->TypecPollSkipCount);
+    UkeUsbWriteParamDword(L"XhciIrqHealCount",       Ctx->XhciIrqHealCount);
+    UkeUsbWriteParamDword(L"XhciIrqHealClearedCount", Ctx->XhciIrqHealClearedCount);
+    UkeUsbWriteParamDword(L"XhciIrqLastBeforeSts",   Ctx->XhciIrqLastBeforeSts);
+    UkeUsbWriteParamDword(L"XhciIrqLastAfterSts",    Ctx->XhciIrqLastAfterSts);
+    UkeUsbWriteParamDword(L"XhciIrqLastRouterLo",    Ctx->XhciIrqLastRouterLo);
     UkeUsbWriteParamDword(L"DpAuxSetCount",          Ctx->DpAuxSetCount);
     UkeUsbWriteParamDword(L"DpAuxLastLane",          Ctx->DpAuxLastLane);
     UkeUsbWriteParamDword(L"DpAuxLast407",           Ctx->DpAuxLast407);
@@ -1153,7 +1242,13 @@ static BOOLEAN UkeUsbSyncTypecOrientationLocked(_Inout_ PUKE_USB_PHY_CTX Ctx)
         if ((pcs & UKE_USB_QMP_PCS_STATUS_PHYSTATUS) == 0U) {
             break;
         }
-        KeStallExecutionProcessor(100U);
+        if (KeGetCurrentIrql() == PASSIVE_LEVEL) {
+            LARGE_INTEGER delay;
+            delay.QuadPart = -1000LL; /* 100 us */
+            (void)KeDelayExecutionThread(KernelMode, FALSE, &delay);
+        } else {
+            KeStallExecutionProcessor(100U);
+        }
     }
 
     Ctx->Status.QmpTypecStatus = READ_REGISTER_ULONG(&qmp[UKE_USB_QMP_COM_TYPEC_CTRL / 4U]);
@@ -1219,6 +1314,175 @@ static VOID UkeUsbPublishUefiTelemetry(VOID)
     }
 }
 
+static VOID UkeUsbGicWaitRwp(_In_ volatile ULONG *Gicd)
+{
+    ULONG spin;
+    for (spin = 0U; spin < 10000U; ++spin) {
+        if ((READ_REGISTER_ULONG(&Gicd[UKE_USB_GICD_CTLR_OFF / 4U]) & UKE_USB_GICD_CTLR_RWP) == 0U) {
+            break;
+        }
+    }
+}
+
+static VOID UkeUsbGicHealSpi(_In_ volatile ULONG *Gicd, _In_ ULONG IntId, _In_ ULONGLONG TargetRouter)
+{
+    ULONG reg  = (IntId >> 5U) * 4U;
+    ULONG mask = 1U << (IntId & 31U);
+    ULONG grp;
+    ULONG creg;
+    ULONG csh;
+    ULONG icfg;
+    ULONG preg;
+    ULONG psh;
+    ULONG prw;
+    ULONG roff;
+
+    /* 1. Disable SPI and wait for GICD_CTLR.RWP to settle */
+    WRITE_REGISTER_ULONG(&Gicd[(UKE_USB_GICD_ICENABLER_BASE + reg) / 4U], mask);
+    UkeUsbGicWaitRwp(Gicd);
+
+    /* 2. Ensure Group 1 Non-Secure */
+    grp = READ_REGISTER_ULONG(&Gicd[(UKE_USB_GICD_IGROUPR_BASE + reg) / 4U]);
+    if ((grp & mask) == 0U) {
+        WRITE_REGISTER_ULONG(&Gicd[(UKE_USB_GICD_IGROUPR_BASE + reg) / 4U], grp | mask);
+    }
+
+    /* 3. Ensure Level-sensitive (0b00) in GICD_ICFGR */
+    creg = (IntId >> 4U) * 4U;
+    csh  = (IntId & 15U) * 2U;
+    icfg = READ_REGISTER_ULONG(&Gicd[(UKE_USB_GICD_ICFGR_BASE + creg) / 4U]);
+    if (((icfg >> csh) & 3U) != 0U) {
+        WRITE_REGISTER_ULONG(&Gicd[(UKE_USB_GICD_ICFGR_BASE + creg) / 4U], icfg & ~(3U << csh));
+    }
+
+    /* 4. Unmask priority if raised to >= 0xF0 */
+    preg = (IntId & ~3U);
+    psh  = (IntId & 3U) * 8U;
+    prw  = READ_REGISTER_ULONG(&Gicd[(UKE_USB_GICD_IPRIORITYR_BASE + preg) / 4U]);
+    if (((prw >> psh) & 0xFFU) >= 0xF0U) {
+        prw = (prw & ~(0xFFU << psh)) | (0x50U << psh);
+        WRITE_REGISTER_ULONG(&Gicd[(UKE_USB_GICD_IPRIORITYR_BASE + preg) / 4U], prw);
+    }
+
+    /* 5. Clear stale Distributor pending latch (and stuck active bit if any) */
+    WRITE_REGISTER_ULONG(&Gicd[(UKE_USB_GICD_ICPENDR_BASE + reg) / 4U], mask);
+    if ((READ_REGISTER_ULONG(&Gicd[(UKE_USB_GICD_ISACTIVER_BASE + reg) / 4U]) & mask) != 0U) {
+        WRITE_REGISTER_ULONG(&Gicd[(UKE_USB_GICD_ICACTIVER_BASE + reg) / 4U], mask);
+    }
+    UkeUsbGicWaitRwp(Gicd);
+
+    /* 6. Refresh GICD_IROUTER[IntId] to force GIC-600 Distributor->Redistributor re-sync */
+    roff = UKE_USB_GICD_IROUTER_BASE + IntId * 8U;
+    WRITE_REGISTER_ULONG(&Gicd[roff / 4U],       (ULONG)(TargetRouter & 0xFFFFFFFFULL));
+    WRITE_REGISTER_ULONG(&Gicd[(roff + 4U) / 4U], (ULONG)(TargetRouter >> 32U));
+    UkeUsbGicWaitRwp(Gicd);
+
+    /* 7. Re-enable SPI */
+    WRITE_REGISTER_ULONG(&Gicd[(UKE_USB_GICD_ISENABLER_BASE + reg) / 4U], mask);
+    (void)READ_REGISTER_ULONG(&Gicd[(UKE_USB_GICD_ISENABLER_BASE + reg) / 4U]);
+    UkeUsbBarrier();
+}
+
+/*
+ * Detect and self-heal SM7675 GIC-600 stuck-SPI 1/1/0 (EN=1, PEND=1, ACT=0) on
+ * USB xHCI GSIV 165. Requires two observations separated by 20 ms with static
+ * ERDP0 so normal in-flight ISR latency never triggers a false heal.
+ */
+static BOOLEAN UkeUsbCheckAndHealXhciIrqLocked(_Inout_ PUKE_USB_PHY_CTX Ctx)
+{
+    volatile ULONG *xhci;
+    volatile ULONG *gicd;
+    ULONG reg;
+    ULONG usbcmd1, usbsts1, en1, pend1, act1;
+    ULONG usbcmd2, usbsts2, en2, pend2, act2;
+    ULONG rtsoff;
+    ULONG erdp1 = 0U, erdp2 = 0U;
+    BOOLEAN hasErdp = FALSE;
+    ULONGLONG targetRt = 0ULL;
+    ULONG postSts;
+
+    UkeUsbEnsureDwc3PagesMapped(Ctx);
+    if (!UkeUsbIsControllerPoweredAndClocked(Ctx)) {
+        return FALSE;
+    }
+    xhci = Ctx->XhciCapPage;
+    gicd = Ctx->GicdPage;
+    if (xhci == NULL || gicd == NULL) {
+        return FALSE;
+    }
+
+    reg     = (UKE_USB_XHCI_GSIV >> 5U) * 4U;
+    usbcmd1 = READ_REGISTER_ULONG(&xhci[UKE_USB_XHCI_USBCMD_OFF / 4U]);
+    usbsts1 = READ_REGISTER_ULONG(&xhci[UKE_USB_XHCI_USBSTS_OFF / 4U]);
+    en1     = READ_REGISTER_ULONG(&gicd[(UKE_USB_GICD_ISENABLER_BASE + reg) / 4U]);
+    pend1   = READ_REGISTER_ULONG(&gicd[(UKE_USB_GICD_ISPENDR_BASE + reg) / 4U]);
+    act1    = READ_REGISTER_ULONG(&gicd[(UKE_USB_GICD_ISACTIVER_BASE + reg) / 4U]);
+
+    if (!UkeUsbIsXhciIrqWedged(usbcmd1, usbsts1, en1, pend1, act1, UKE_USB_XHCI_GSIV)) {
+        return FALSE;
+    }
+
+    rtsoff = READ_REGISTER_ULONG(&xhci[UKE_USB_XHCI_RTSOFF_OFF / 4U]) & 0xFFFFFFE0U;
+    if (rtsoff + UKE_USB_XHCI_ERDP0_REL_OFF + 8U <= UKE_USB_XHCI_MMIO_SPAN) {
+        erdp1 = READ_REGISTER_ULONG(&xhci[(rtsoff + UKE_USB_XHCI_ERDP0_REL_OFF) / 4U]);
+        hasErdp = TRUE;
+    }
+
+    UkeUsbSleepMs(20U);
+    if (InterlockedCompareExchange(&Ctx->DeviceReady, 1, 1) == 0 ||
+        !UkeUsbIsControllerPoweredAndClocked(Ctx)) {
+        return FALSE;
+    }
+
+    usbcmd2 = READ_REGISTER_ULONG(&xhci[UKE_USB_XHCI_USBCMD_OFF / 4U]);
+    usbsts2 = READ_REGISTER_ULONG(&xhci[UKE_USB_XHCI_USBSTS_OFF / 4U]);
+    en2     = READ_REGISTER_ULONG(&gicd[(UKE_USB_GICD_ISENABLER_BASE + reg) / 4U]);
+    pend2   = READ_REGISTER_ULONG(&gicd[(UKE_USB_GICD_ISPENDR_BASE + reg) / 4U]);
+    act2    = READ_REGISTER_ULONG(&gicd[(UKE_USB_GICD_ISACTIVER_BASE + reg) / 4U]);
+    if (hasErdp) {
+        erdp2 = READ_REGISTER_ULONG(&xhci[(rtsoff + UKE_USB_XHCI_ERDP0_REL_OFF) / 4U]);
+    }
+
+    if (!UkeUsbIsXhciIrqWedged(usbcmd2, usbsts2, en2, pend2, act2, UKE_USB_XHCI_GSIV) ||
+        (hasErdp && erdp2 != erdp1)) {
+        return FALSE;
+    }
+
+    /* Pass 1: Heal GIC-600 SPI 165 anchored to boot CPU 0 (MPIDR=0, IRM=0). */
+    UkeUsbGicHealSpi(gicd, UKE_USB_XHCI_GSIV, targetRt);
+    UkeUsbSleepMs(5U);
+    postSts = READ_REGISTER_ULONG(&xhci[UKE_USB_XHCI_USBSTS_OFF / 4U]);
+
+    /* Pass 2: If still wedged on CPU 0, bounce router to current live PE (or CPU 1) to kick GIC-600. */
+    if ((postSts & UKE_USB_XHCI_USBSTS_EINT) != 0U) {
+        ULONGLONG bounceRt = 0x100ULL;
+#if defined(_M_ARM64)
+        ULONGLONG mpidr = (ULONGLONG)_ReadStatusReg(ARM64_SYSREG(3, 0, 0, 0, 5));
+        ULONGLONG curAff = mpidr & 0x000000FF00FFFFFFULL;
+        if (curAff != 0ULL) {
+            bounceRt = curAff;
+        }
+#endif
+        targetRt = bounceRt;
+        UkeUsbGicHealSpi(gicd, UKE_USB_XHCI_GSIV, targetRt);
+        UkeUsbSleepMs(5U);
+        postSts = READ_REGISTER_ULONG(&xhci[UKE_USB_XHCI_USBSTS_OFF / 4U]);
+    }
+
+    Ctx->XhciIrqHealCount++;
+    if ((postSts & UKE_USB_XHCI_USBSTS_EINT) == 0U) {
+        Ctx->XhciIrqHealClearedCount++;
+    }
+    Ctx->XhciIrqLastBeforeSts = usbsts2;
+    Ctx->XhciIrqLastAfterSts  = postSts;
+    Ctx->XhciIrqLastRouterLo  = (ULONG)(targetRt & 0xFFFFFFFFULL);
+    Ctx->Status.XhciUsbCmd    = READ_REGISTER_ULONG(&xhci[UKE_USB_XHCI_USBCMD_OFF / 4U]);
+    Ctx->Status.XhciUsbSts    = postSts;
+    Ctx->Status.XhciPortSc1   = READ_REGISTER_ULONG(&xhci[UKE_USB_XHCI_PORTSC1_OFF / 4U]);
+    Ctx->Status.XhciPortSc2   = READ_REGISTER_ULONG(&xhci[UKE_USB_XHCI_PORTSC2_OFF / 4U]);
+    return TRUE;
+}
+
 static VOID UkeUsbExecuteBringupLocked(_Inout_ PUKE_USB_PHY_CTX Ctx, _In_ BOOLEAN ApplyHost)
 {
     Ctx->Status.StructSize = (unsigned int)sizeof(UKE_USB_PHY_STATUS);
@@ -1230,6 +1494,7 @@ static VOID UkeUsbExecuteBringupLocked(_Inout_ PUKE_USB_PHY_CTX Ctx, _In_ BOOLEA
         (void)UkeUsbConfigureEusb2Repeater(Ctx, TRUE);
         (void)UkeUsbConfigureWcd939x(Ctx, TRUE);
         UkeUsbRefreshPhyAndControllerTelemetry(Ctx, TRUE);
+        (void)UkeUsbCheckAndHealXhciIrqLocked(Ctx);
         (void)UkeUsbSyncTypecOrientationLocked(Ctx);
         Ctx->Status.ApplyCount++;
     } else {
@@ -1276,11 +1541,13 @@ static VOID UkeUsbGuardWorkItemCb(_In_ WDFWORKITEM WorkItem)
 
     WdfWaitLockAcquire(ctx->IoLock, NULL);
     if (InterlockedCompareExchange(&ctx->DeviceReady, 1, 1) != 0) {
+        BOOLEAN healed;
         if (pnpReapply) {
             (void)UkeUsbEnsureSmmuBypass(ctx);
         }
         fixed = UkeUsbEnforceDwc3QuirksLocked(ctx, TRUE);
-        if (fixed || pnpReapply) {
+        healed = UkeUsbCheckAndHealXhciIrqLocked(ctx);
+        if (fixed || healed || pnpReapply) {
             UkeUsbPublishRegistryTelemetry(&ctx->Status);
             UkeUsbPublishQuirkTelemetry(ctx);
         }
@@ -1300,6 +1567,46 @@ static VOID UkeUsbGuardTimerCb(_In_ WDFTIMER Timer)
     }
 }
 
+static VOID UkeUsbArmTypecPoll(PUKE_USB_PHY_CTX Ctx)
+{
+    ULONG delay = Ctx->DisplayOff ? UKE_USB_TYPEC_DISPLAY_OFF_MS : UKE_USB_TYPEC_POLL_MS;
+    (void)WdfTimerStart(Ctx->TypecTimer, WDF_REL_TIMEOUT_IN_MS(delay));
+}
+
+static NTSTATUS UkeUsbDisplayChanged(LPCGUID Guid, PVOID Value, ULONG Length, PVOID Context)
+{
+    PUKE_USB_PHY_CTX ctx = Context;
+    BOOLEAN off;
+
+    UNREFERENCED_PARAMETER(Guid);
+    if (Value == NULL || Length < sizeof(ULONG)) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    off = (*(const ULONG *)Value == 0U);
+    WdfWaitLockAcquire(ctx->IoLock, NULL);
+    if (ctx->DisplayOff != off) {
+        ctx->DisplayOff = off;
+        if (ctx->DeviceReady) {
+            if (off) {
+                UkeUsbArmTypecPoll(ctx);
+            } else {
+                WdfWorkItemEnqueue(ctx->TypecWorkItem);
+            }
+        }
+    }
+    WdfWaitLockRelease(ctx->IoLock);
+    return STATUS_SUCCESS;
+}
+
+static VOID UkeUsbPmicNotification(PVOID Context, PVOID Owner, PVOID Cci)
+{
+    PUKE_USB_PHY_CTX ctx = Context;
+    if ((ULONG_PTR)Owner == UKE_ADSP_PMIC_UCSI_OWNER &&
+        UkeAdspUcsiConnectorChanged((ULONG)(ULONG_PTR)Cci) && ctx->DeviceReady) {
+        WdfWorkItemEnqueue(ctx->TypecWorkItem);
+    }
+}
+
 static EVT_WDF_WORKITEM UkeUsbTypecWorkItemCb;
 static VOID UkeUsbTypecWorkItemCb(_In_ WDFWORKITEM WorkItem)
 {
@@ -1314,8 +1621,11 @@ static VOID UkeUsbTypecWorkItemCb(_In_ WDFWORKITEM WorkItem)
     WdfWaitLockAcquire(ctx->IoLock, NULL);
     if (InterlockedCompareExchange(&ctx->DeviceReady, 1, 1) != 0) {
         ULONG prevMisc = ctx->TypecLastMiscSts;
+        BOOLEAN healed;
         switched = UkeUsbSyncTypecOrientationLocked(ctx);
-        if (switched || ctx->TypecLastMiscSts != prevMisc) {
+        healed = UkeUsbCheckAndHealXhciIrqLocked(ctx);
+        UkeUsbArmTypecPoll(ctx);
+        if (switched || healed || ctx->TypecLastMiscSts != prevMisc) {
             UkeUsbPublishRegistryTelemetry(&ctx->Status);
             UkeUsbPublishQuirkTelemetry(ctx);
         }
@@ -1382,8 +1692,10 @@ static VOID UkeUsbEvtIoDeviceControl(
         return;
     }
 
-    /* Enforce SYSTEM / elevated Administrator access on USB PHY control IOCTLs (S2). */
-    if (WdfRequestGetRequestorMode(Request) != KernelMode &&
+    /* Enforce SYSTEM / elevated Administrator access on mutating USB PHY control IOCTLs (S2).
+     * Read-only IOCTL_UKE_USB_PHY_GET_STATUS is allowed for diagnostics without SE_LOAD_DRIVER_PRIVILEGE. */
+    if (IoControlCode != IOCTL_UKE_USB_PHY_GET_STATUS &&
+        WdfRequestGetRequestorMode(Request) != KernelMode &&
         !SeSinglePrivilegeCheck(RtlConvertLongToLuid(SE_LOAD_DRIVER_PRIVILEGE), UserMode)) {
         WdfRequestComplete(Request, STATUS_ACCESS_DENIED);
         return;
@@ -1496,7 +1808,21 @@ static NTSTATUS UkeUsbEvtReleaseHardware(
 
     UNREFERENCED_PARAMETER(ResourcesTranslated);
 
+    if (ctx->DisplayRegistration != NULL) {
+        (void)PoUnregisterPowerSettingCallback(ctx->DisplayRegistration);
+        ctx->DisplayRegistration = NULL;
+    }
+    if (ctx->PmicNotificationRegistration != NULL) {
+        ExUnregisterCallback(ctx->PmicNotificationRegistration);
+        ctx->PmicNotificationRegistration = NULL;
+    }
+    if (ctx->PmicNotification != NULL) {
+        ObDereferenceObject(ctx->PmicNotification);
+        ctx->PmicNotification = NULL;
+    }
+    WdfWaitLockAcquire(ctx->IoLock, NULL);
     InterlockedExchange(&ctx->DeviceReady, 0);
+    WdfWaitLockRelease(ctx->IoLock);
     if (ctx->UsbHostNotifyHandle != NULL) {
         (void)IoUnregisterPlugPlayNotificationEx(ctx->UsbHostNotifyHandle);
         ctx->UsbHostNotifyHandle = NULL;
@@ -1531,17 +1857,32 @@ static NTSTATUS UkeUsbEvtD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_ST
 {
     PUKE_USB_PHY_CTX ctx = UkeUsbPhyGetCtx(Device);
 
-    UNREFERENCED_PARAMETER(PreviousState);
+    if (ctx->PmicNotification == NULL) {
+        UNICODE_STRING name;
+        OBJECT_ATTRIBUTES attrs;
+
+        RtlInitUnicodeString(&name, UKE_ADSP_PMIC_NOTIFICATION_CALLBACK);
+        InitializeObjectAttributes(&attrs, &name, OBJ_CASE_INSENSITIVE | OBJ_PERMANENT, NULL, NULL);
+        if (NT_SUCCESS(ExCreateCallback(&ctx->PmicNotification, &attrs, TRUE, TRUE))) {
+            ctx->PmicNotificationRegistration = ExRegisterCallback(ctx->PmicNotification,
+                UkeUsbPmicNotification, ctx);
+        }
+    }
+    if (ctx->DisplayRegistration == NULL) {
+        (void)PoRegisterPowerSettingCallback(WdfDeviceWdmGetDeviceObject(Device),
+            &kConsoleDisplayState, UkeUsbDisplayChanged, ctx, &ctx->DisplayRegistration);
+    }
+    WdfWaitLockAcquire(ctx->IoLock, NULL);
+    ctx->WcdPageValid = FALSE;
     InterlockedExchange(&ctx->DeviceReady, 1);
+    WdfWaitLockRelease(ctx->IoLock);
     if (ctx->BringupWorkItem != NULL && PreviousState != WdfPowerDeviceD3Final) {
         WdfWorkItemEnqueue(ctx->BringupWorkItem);
     }
     if (ctx->GuardTimer != NULL) {
         (void)WdfTimerStart(ctx->GuardTimer, WDF_REL_TIMEOUT_IN_MS(UKE_USB_DWC3_GUARD_PERIOD_MS));
     }
-    if (ctx->TypecTimer != NULL) {
-        (void)WdfTimerStart(ctx->TypecTimer, WDF_REL_TIMEOUT_IN_MS(UKE_USB_TYPEC_POLL_MS));
-    }
+    WdfWorkItemEnqueue(ctx->TypecWorkItem);
     UkeUsbWriteParamDword(L"DiagStep", UKE_USB_STEP_D0_ENTRY_OK);
     return STATUS_SUCCESS;
 }
@@ -1552,16 +1893,25 @@ static NTSTATUS UkeUsbEvtD0Exit(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STA
     PUKE_USB_PHY_CTX ctx = UkeUsbPhyGetCtx(Device);
 
     UNREFERENCED_PARAMETER(TargetState);
+    WdfWaitLockAcquire(ctx->IoLock, NULL);
     InterlockedExchange(&ctx->DeviceReady, 0);
+    WdfWaitLockRelease(ctx->IoLock);
     if (ctx->GuardTimer != NULL) {
         (void)WdfTimerStop(ctx->GuardTimer, TRUE);
     }
     if (ctx->TypecTimer != NULL) {
         (void)WdfTimerStop(ctx->TypecTimer, TRUE);
     }
-    /* Drain hardware access admitted before DeviceReady was cleared. */
-    WdfWaitLockAcquire(ctx->IoLock, NULL);
-    WdfWaitLockRelease(ctx->IoLock);
+    WdfWorkItemFlush(ctx->BringupWorkItem);
+    WdfWorkItemFlush(ctx->TypecWorkItem);
+    WdfWorkItemFlush(ctx->GuardWorkItem);
+    /* Stop timers again in case a racing workitem re-armed one right before DeviceReady cleared. */
+    if (ctx->GuardTimer != NULL) {
+        (void)WdfTimerStop(ctx->GuardTimer, TRUE);
+    }
+    if (ctx->TypecTimer != NULL) {
+        (void)WdfTimerStop(ctx->TypecTimer, TRUE);
+    }
     return STATUS_SUCCESS;
 }
 
@@ -1586,9 +1936,6 @@ static NTSTATUS UkeUsbEvtSelfManagedIoInit(_In_ WDFDEVICE Device)
     }
     if (ctx->GuardTimer != NULL) {
         (void)WdfTimerStart(ctx->GuardTimer, WDF_REL_TIMEOUT_IN_MS(UKE_USB_DWC3_GUARD_PERIOD_MS));
-    }
-    if (ctx->TypecTimer != NULL) {
-        (void)WdfTimerStart(ctx->TypecTimer, WDF_REL_TIMEOUT_IN_MS(UKE_USB_TYPEC_POLL_MS));
     }
     UkeUsbWriteParamDword(L"DiagStep", UKE_USB_STEP_SELF_MANAGED_OK);
     return STATUS_SUCCESS;
@@ -1671,7 +2018,7 @@ static NTSTATUS UkeUsbEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INI
         return status;
     }
 
-    WDF_TIMER_CONFIG_INIT_PERIODIC(&timerCfg, UkeUsbTypecTimerCb, UKE_USB_TYPEC_POLL_MS);
+    WDF_TIMER_CONFIG_INIT(&timerCfg, UkeUsbTypecTimerCb);
     timerCfg.AutomaticSerialization = FALSE;
     WDF_OBJECT_ATTRIBUTES_INIT(&attrs);
     attrs.ParentObject = device;

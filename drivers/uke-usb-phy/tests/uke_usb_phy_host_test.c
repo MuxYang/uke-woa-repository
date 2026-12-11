@@ -163,7 +163,7 @@ static void TestDwc3HostQuirkEvaluation(void)
     /* Clean SM7675 host configuration should require zero updates. */
     UkeUsbEvalDwc3HostQuirks(
         0x00000000U,
-        0x30C11060U,
+        0x30C11005U,
         0x00000400U,
         0x08000400U,
         0x00000000U,
@@ -171,7 +171,7 @@ static void TestDwc3HostQuirkEvaluation(void)
     );
     CHECK(eval.NeedsUpdateMask == 0U);
     CHECK(eval.TargetGrxThrCfg == 0U);
-    CHECK(eval.TargetGctl == 0x30C11060U);
+    CHECK(eval.TargetGctl == 0x30C11005U);
     CHECK(eval.TargetGusb2PhyCfg == 0x00000400U);
     CHECK(eval.TargetGusb3PipeCtl == 0x08000400U);
 
@@ -190,7 +190,7 @@ static void TestDwc3HostQuirkEvaluation(void)
                                    UKE_USB_QUIRK_DRIFT_GUSB3PIPECTL |
                                    UKE_USB_QUIRK_DRIFT_QSCRATCH_MASK));
     CHECK(eval.TargetGrxThrCfg == 0U);
-    CHECK(eval.TargetGctl == 0x30C11060U);
+    CHECK(eval.TargetGctl == 0x30C11005U);
     CHECK(eval.TargetGusb2PhyCfg == 0x00000400U);
     CHECK(eval.TargetGusb3PipeCtl == 0x08000400U);
     CHECK(eval.TargetQscratchPwrMask == 0U);
@@ -229,6 +229,18 @@ static void TestDwc3HostQuirkEvaluation(void)
     CHECK(UkeUsbWcdVerifyDpAuxStatus(1, 0x48U) == 0);
     CHECK(UkeUsbWcdVerifyDpAuxStatus(-1, 0x00U) == 1);
     CHECK(UkeUsbWcdVerifyDpAuxStatus(2, 0x48U) == 0);
+
+    /* SM7675 GIC-600 stuck-SPI 1/1/0 detection for USB xHCI GSIV 165 (bit 5 of word 5) */
+    CHECK(UkeUsbIsXhciIrqWedged(0x2005U, 0x18U, 0x20U, 0x20U, 0x00U, UKE_USB_XHCI_GSIV) == 1);
+    CHECK(UkeUsbIsXhciIrqWedged(0x2005U, 0x10U, 0x20U, 0x20U, 0x00U, UKE_USB_XHCI_GSIV) == 0); /* EINT=0 */
+    CHECK(UkeUsbIsXhciIrqWedged(0x2001U, 0x18U, 0x20U, 0x20U, 0x00U, UKE_USB_XHCI_GSIV) == 0); /* INTE=0 */
+    CHECK(UkeUsbIsXhciIrqWedged(0x2004U, 0x19U, 0x20U, 0x20U, 0x00U, UKE_USB_XHCI_GSIV) == 0); /* HCH=1 */
+    CHECK(UkeUsbIsXhciIrqWedged(0x2005U, 0x18U, 0x00U, 0x20U, 0x00U, UKE_USB_XHCI_GSIV) == 0); /* EN=0 */
+    CHECK(UkeUsbIsXhciIrqWedged(0x2005U, 0x18U, 0x20U, 0x00U, 0x00U, UKE_USB_XHCI_GSIV) == 0); /* PEND=0 */
+    CHECK(UkeUsbIsXhciIrqWedged(0x2005U, 0x18U, 0x20U, 0x20U, 0x20U, UKE_USB_XHCI_GSIV) == 0); /* ACT=1 */
+    CHECK(UkeUsbIsXhciIrqWedged(0x2005U, 0x18U, 0x20U, 0x20U, 0x00U, 16U) == 0);                /* SGI/PPI */
+    CHECK(UkeUsbIsXhciIrqWedged(0xFFFFFFFFU, 0x18U, 0x20U, 0x20U, 0x00U, UKE_USB_XHCI_GSIV) == 0);
+    CHECK(UkeUsbIsXhciIrqWedged(0x2005U, 0x18U, 0xFFFFFFFFU, 0x20U, 0x00U, UKE_USB_XHCI_GSIV) == 0);
 }
 
 int main(void)

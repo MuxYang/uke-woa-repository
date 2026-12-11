@@ -63,10 +63,8 @@ void UkeUfsEncodeQueryFlag(
     q->Hdr.TransType = UFS_UPIU_TX_QUERY_REQ;
     q->Hdr.TaskTag = taskTag;
     q->Hdr.QueryFuncOrRsvd = isWrite ? UFS_QUERY_FUNC_STD_WRITE : UFS_QUERY_FUNC_STD_READ;
-    if (q != NULL) {
-        q->Opcode = opcode;
-        q->Idn = idn;
-    }
+    q->Opcode = opcode;
+    q->Idn = idn;
 }
 
 void UkeUfsEncodeQueryDesc(
@@ -286,21 +284,19 @@ uint16_t UkeUfsAppendPrdtSegment(
     uint16_t count = currentCount;
     uint64_t addr = physAddr;
     uint32_t rem = length;
-    if ((addr & 0x3ull) != 0ull || rem == 0u) {
+    if (!UkeUfsDmaRangeValid(addr, rem, UFS_CAP_64AS)) {
         return 0u; /* UFSHCI PRDT Base Address must be DWORD-aligned */
     }
     while (rem > 0u) {
         uint32_t seg = (rem > UFS_MAX_PRDT_SEG_BYTES) ? UFS_MAX_PRDT_SEG_BYTES : rem;
-        uint32_t alignedSeg;
         if (count >= maxEntries) {
             return 0u;
         }
         /* UFSHCI DbCount bits[1:0] are 11b (4-byte granularity - 1). */
-        alignedSeg = (seg + 3u) & ~3u;
         prdt[count].DbAddr = (uint32_t)(addr & 0xFFFFFFFCull);
         prdt[count].DbAddrU = (uint32_t)(addr >> 32);
         prdt[count].Reserved = 0u;
-        prdt[count].DbCount = (alignedSeg - 1u) & 0x3FFFFu;
+        prdt[count].DbCount = seg - 1u;
         ++count;
         addr += seg;
         rem -= seg;
@@ -323,7 +319,7 @@ uint16_t UkeUfsEncodePrdtFromFragments(
         uint16_t nextCount = UkeUfsAppendPrdtSegment(
             prdt, maxEntries, count, fragments[i].PhysAddr, fragments[i].Length
         );
-        if (nextCount == 0u) {
+        if (nextCount == 0u || fragments[i].Length > UINT32_MAX - total) {
             return 0u;
         }
         count = nextCount;
@@ -358,6 +354,15 @@ static int uke_is_delim(char c) {
     return (c == '\0' || c == ' ' || c == '\t' || c == ';' || c == ',' || c == '\r' || c == '\n');
 }
 
+int UkeUfsCopyDumpConfig(const UKE_UFS_DUMP_PRIVATE_DATA* data, UKE_UFS_CONFIG* config) {
+    if (data == NULL || data->Magic != UKE_UFS_DUMP_DATA_MAGIC ||
+        data->Version != UKE_UFS_DUMP_DATA_VERSION || data->Size != sizeof(*data)) {
+        return 0;
+    }
+    *config = data->Config;
+    return 1;
+}
+
 uint8_t UkeUfsParseDumpArgumentString(const char* argString) {
     const char* p = argString;
     if (p == NULL) {
@@ -370,31 +375,17 @@ uint8_t UkeUfsParseDumpArgumentString(const char* argString) {
         if (*p == '\0') {
             break;
         }
-        if (uke_match_token_prefix(p, "dump=")) {
-            char v = p[5];
-            if (v == '1') {
-                return 1u; /* DUMP_MODE_CRASH */
-            }
-            if (v == '2') {
-                return 2u; /* DUMP_MODE_HIBER */
-            }
-            if (v == '3') {
-                return 3u; /* DUMP_MODE_MARK_MEMORY */
-            }
-            if (v == '4') {
-                return 4u; /* DUMP_MODE_RESUME */
-            }
-            if (v >= '1' && v <= '9') {
-                return 1u;
-            }
-        } else if (uke_match_token_prefix(p, "hiber=")) {
-            if (p[6] >= '1' && p[6] <= '9') {
-                return 2u; /* DUMP_MODE_HIBER */
-            }
-        } else if (uke_match_token_prefix(p, "markdump=")) {
-            if (p[9] >= '1' && p[9] <= '9') {
-                return 3u; /* DUMP_MODE_MARK_MEMORY */
-            }
+        if (uke_match_token_prefix(p, "dump=") && p[5] >= '1' && p[5] <= '4' && uke_is_delim(p[6])) {
+            return (uint8_t)(p[5] - '0');
+        }
+        if (uke_match_token_prefix(p, "hiber=1") && uke_is_delim(p[7])) {
+            return 2u;
+        }
+        if (uke_match_token_prefix(p, "markdump=1") && uke_is_delim(p[10])) {
+            return 3u;
+        }
+        if (uke_match_token_prefix(p, "resume=1") && uke_is_delim(p[8])) {
+            return 4u;
         }
         while (*p != '\0' && !uke_is_delim(*p)) {
             ++p;
@@ -413,9 +404,12 @@ void UkeUfsDecodeResponse(
     uke_zero(outResult, sizeof(*outResult));
     outResult->Ocs = (uint8_t)(utrd->Dw2 & 0xFFu);
     outResult->UpiuTransType = (uint8_t)(resp->Hdr.TransType & 0x3Fu);
+    outResult->UpiuFlags = resp->Hdr.Flags;
     outResult->UpiuResponse = resp->Hdr.Response;
     outResult->ScsiStatus = resp->Hdr.Status;
-    outResult->ResidualCount = UkeSwap32(resp->ResidualTranCountBe);
+    if ((resp->Hdr.Flags & (UFS_UPIU_RSP_FLAG_OVERFLOW | UFS_UPIU_RSP_FLAG_UNDERFLOW)) != 0u) {
+        outResult->ResidualCount = UkeSwap32(resp->ResidualTranCountBe);
+    }
     senseLen = UkeSwap16(resp->SenseDataLenBe);
     if (senseLen > sizeof(outResult->SenseData)) {
         senseLen = (uint16_t)sizeof(outResult->SenseData);
@@ -423,6 +417,66 @@ void UkeUfsDecodeResponse(
     outResult->SenseLength = senseLen;
     if (senseLen > 0u) {
         uke_copy(outResult->SenseData, resp->SenseData, senseLen);
+    }
+}
+
+uint32_t UkeUfsEncodeAhit(uint32_t cap, uint32_t idleMs) {
+    uint32_t timer;
+    uint32_t scale = 0u;
+    if ((cap & UFS_CAP_AH8) == 0u || idleMs == 0u || idleMs > UFS_AHIT_MAX_MS) {
+        return 0u;
+    }
+    timer = idleMs * 1000u;
+    while (timer > UFS_AHIT_TIMER_MAX) {
+        timer = (timer + 9u) / 10u;
+        ++scale;
+    }
+    return timer | (scale << UFS_AHIT_SCALE_SHIFT);
+}
+
+int UkeUfsDmaRangeValid(uint64_t address, uint32_t length, uint32_t cap) {
+    uint64_t maxAddress = (cap & UFS_CAP_64AS) != 0u ? UINT64_MAX : UINT32_MAX;
+    return length != 0u && (length & 3u) == 0u && (address & 3u) == 0u &&
+           address <= maxAddress && (uint64_t)(length - 1u) <= maxAddress - address;
+}
+
+int UkeUfsUnitHasWriteGeometry(const uint8_t* desc, uint32_t length, uint64_t endLba) {
+    /* Unit Descriptor bLogicalBlockSize is the base-two exponent at 0x0A. */
+    return desc != NULL && length >= 0x13u && desc[0x0Au] == 12u &&
+           UkeUfsParseUnitLogicalBlockCount(desc, length) > endLba;
+}
+
+int UkeUfsWriteWindowValid(uint32_t readOnlyMode, uint32_t lun, uint64_t start, uint64_t end) {
+    return readOnlyMode == 0u && lun == UFS_UKE_WINDOWS_LUN &&
+           start >= UFS_UKE_WINDOWS_FIRST && end <= UFS_UKE_WINDOWS_LAST && start < end;
+}
+
+int UkeUfsIsSafeNonWriteCommand(uint8_t opcode) {
+    switch (opcode) {
+    case 0x00u: /* TEST UNIT READY */
+    case 0x03u: /* REQUEST SENSE */
+    case 0x08u: /* READ(6) */
+    case 0x12u: /* INQUIRY */
+    case 0x1Au: /* MODE SENSE(6) */
+    case 0x1Bu: /* START STOP UNIT */
+    case 0x1Eu: /* PREVENT ALLOW MEDIUM REMOVAL */
+    case 0x25u: /* READ CAPACITY(10) */
+    case 0x28u: /* READ(10) */
+    case 0x2Fu: /* VERIFY(10), no compare data */
+    case 0x3Cu: /* READ BUFFER */
+    case 0x4Du: /* LOG SENSE */
+    case 0x5Au: /* MODE SENSE(10) */
+    case 0x88u: /* READ(16) */
+    case 0x8Fu: /* VERIFY(16), no compare data */
+    case 0x9Eu: /* SERVICE ACTION IN(16), e.g. READ CAPACITY(16) */
+    case 0xA0u: /* REPORT LUNS */
+    case 0xA2u: /* SECURITY PROTOCOL IN */
+    case 0xA3u: /* MAINTENANCE IN */
+    case 0xA8u: /* READ(12) */
+    case 0xAFu: /* VERIFY(12), no compare data */
+        return 1;
+    default:
+        return 0;
     }
 }
 
@@ -457,7 +511,7 @@ int UkeUfsIsWriteCommand(uint8_t cdbOpcode) {
     }
 }
 
-static int uke_parse_write_range(
+static int uke_parse_rw_range(
     const uint8_t* cdb,
     uint8_t cdbLen,
     uint64_t* outLba,
@@ -478,7 +532,7 @@ static int uke_parse_write_range(
         *outBlocks = blk8;
         return 1;
     }
-    if (op == 0x2Au || op == 0x2Eu) {
+    if (op == 0x28u || op == 0x2Au || op == 0x2Eu) {
         uint32_t lba32;
         uint32_t blk16;
         if (cdbLen < 10u) {
@@ -505,7 +559,7 @@ static int uke_parse_write_range(
         *outBlocks = blk32;
         return 1;
     }
-    if (op == 0x8Au || op == 0x8Eu) {
+    if (op == 0x88u || op == 0x8Au || op == 0x8Eu) {
         uint64_t lba64;
         uint32_t blk32;
         if (cdbLen < 16u) {
@@ -524,6 +578,65 @@ static int uke_parse_write_range(
     return 0;
 }
 
+int UkeUfsValidateWriteTransfer(const uint8_t* cdb, uint8_t length, uint32_t bytes, uint32_t direction) {
+    uint64_t lba;
+    uint64_t blocks;
+    if (cdb == NULL || length == 0u || !UkeUfsIsWriteCommand(cdb[0]) ||
+        !uke_parse_rw_range(cdb, length, &lba, &blocks)) {
+        return 0;
+    }
+    return blocks * UFS_UKE_BLOCK_BYTES == bytes &&
+           direction == (bytes == 0u ? UFS_TRD_DD_NONE : UFS_TRD_DD_WRITE);
+}
+
+uint32_t UkeUfsBuildDumpRwChunk(const uint8_t* cdb, uint8_t length, uint32_t totalBytes,
+                                uint32_t offset, uint32_t direction, uint8_t* chunkCdb) {
+    uint64_t lba;
+    uint64_t blocks;
+    uint32_t chunkBytes;
+    uint32_t chunkBlocks;
+    uint32_t lbaBytes;
+    uint32_t countBytes;
+    uint32_t countEnd;
+    int write;
+
+    if (length != 10u && length != 16u) {
+        return 0u;
+    }
+    write = cdb[0] == (length == 10u ? 0x2Au : 0x8Au);
+    if (write ? direction != UFS_TRD_DD_WRITE :
+                (direction != UFS_TRD_DD_READ || cdb[0] != (length == 10u ? 0x28u : 0x88u))) {
+        return 0u;
+    }
+    /* Only ordinary READ/WRITE CDBs with optional DPO/FUA, group number and no linked control. */
+    if ((cdb[1] & ~0x18u) != 0u || cdb[length - 1u] != 0u ||
+        totalBytes > UFS_DUMP_MAX_XFER_BYTES || offset >= totalBytes ||
+        offset % UFS_UKE_BLOCK_BYTES != 0u ||
+        !uke_parse_rw_range(cdb, length, &lba, &blocks) ||
+        blocks * UFS_UKE_BLOCK_BYTES != totalBytes ||
+        blocks - 1u > (length == 10u ? UINT32_MAX : UINT64_MAX) - lba) {
+        return 0u;
+    }
+
+    chunkBytes = totalBytes - offset;
+    if (chunkBytes > UFS_DUMP_BOUNCE_BYTES) {
+        chunkBytes = UFS_DUMP_BOUNCE_BYTES;
+    }
+    chunkBlocks = chunkBytes / UFS_UKE_BLOCK_BYTES;
+    lba += offset / UFS_UKE_BLOCK_BYTES;
+    lbaBytes = length == 10u ? 4u : 8u;
+    countBytes = length == 10u ? 2u : 4u;
+    countEnd = length == 10u ? 8u : 13u;
+    uke_copy(chunkCdb, cdb, length);
+    for (uint32_t i = 0u; i < lbaBytes; ++i) {
+        chunkCdb[1u + lbaBytes - i] = (uint8_t)(lba >> (8u * i));
+    }
+    for (uint32_t i = 0u; i < countBytes; ++i) {
+        chunkCdb[countEnd - i] = (uint8_t)(chunkBlocks >> (8u * i));
+    }
+    return chunkBytes;
+}
+
 int UkeUfsIsWriteAllowed(
     uint8_t readOnlyMode,
     uint8_t lun,
@@ -540,18 +653,12 @@ int UkeUfsIsWriteAllowed(
         return 0;
     }
     if (!UkeUfsIsWriteCommand(cdb[0])) {
-        return 1;
+        return UkeUfsIsSafeNonWriteCommand(cdb[0]);
     }
-    if (readOnlyMode != 0u) {
+    if (!UkeUfsWriteWindowValid(readOnlyMode, allowLun, allowStartLba, allowEndLba) || lun != allowLun) {
         return 0;
     }
-    if (allowEndLba <= allowStartLba) {
-        return 1; /* Unwindowed full R/W mode */
-    }
-    if (lun != allowLun) {
-        return 0;
-    }
-    if (!uke_parse_write_range(cdb, cdbLength, &lba, &blocks)) {
+    if (!uke_parse_rw_range(cdb, cdbLength, &lba, &blocks)) {
         return 0; /* Reject UNMAP / FORMAT UNIT / WRITE SAME / WRITE BUFFER inside window mode */
     }
     if (lba < allowStartLba || lba > allowEndLba) {
@@ -585,13 +692,7 @@ int UkeUfsIsUnmapPayloadAllowed(
     if (cdb == NULL || cdbLength < 10u || cdb[0] != 0x42u) {
         return 0;
     }
-    if (readOnlyMode != 0u) {
-        return 0;
-    }
-    if (allowEndLba <= allowStartLba) {
-        return 1; /* Unwindowed full R/W mode */
-    }
-    if (lun != allowLun) {
+    if (!UkeUfsWriteWindowValid(readOnlyMode, allowLun, allowStartLba, allowEndLba) || lun != allowLun) {
         return 0;
     }
     if (payload == NULL || payloadLen < 8u) {
@@ -599,7 +700,9 @@ int UkeUfsIsUnmapPayloadAllowed(
     }
     dataLen = ((uint32_t)payload[0] << 8) | (uint32_t)payload[1];
     blkDescLen = ((uint32_t)payload[2] << 8) | (uint32_t)payload[3];
-    if ((2u + dataLen) > payloadLen || (blkDescLen & 0xFu) != 0u || (8u + blkDescLen) > payloadLen) {
+    if ((((uint32_t)cdb[7] << 8) | cdb[8]) != payloadLen ||
+        2u + dataLen != payloadLen || (blkDescLen & 0xFu) != 0u ||
+        8u + blkDescLen != payloadLen) {
         return 0;
     }
     descCount = blkDescLen / 16u;

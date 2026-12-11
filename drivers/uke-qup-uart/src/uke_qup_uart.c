@@ -86,6 +86,7 @@ typedef struct _UKE_UART_DEV_CTX {
     SERIAL_CHARS         SerialChars;
 
     BOOLEAN          InD0;
+    EX_RUNDOWN_REF   IoRundown;
     BOOLEAN          FileOpen;
     BOOLEAN          TxActive;
     ULONG            TxPendingInFifo;
@@ -681,6 +682,13 @@ static NTSTATUS UkeUartReconfigureLinePassive(
         return STATUS_INVALID_PARAMETER;
     }
 
+    if (!ExAcquireRundownProtection(&Ctx->IoRundown)) {
+        WdfInterruptAcquireLock(Ctx->Interrupt);
+        Ctx->LineCfg = *NewCfg;
+        WdfInterruptReleaseLock(Ctx->Interrupt);
+        return STATUS_SUCCESS;
+    }
+
     WdfInterruptAcquireLock(Ctx->Interrupt);
     Ctx->LineCfg = *NewCfg;
     inD0 = (Ctx->SeBase != NULL && Ctx->InD0 && Ctx->ClocksReady) ? TRUE : FALSE;
@@ -692,6 +700,7 @@ static NTSTATUS UkeUartReconfigureLinePassive(
 
         status = UkeUartProgramRcgRate(Ctx, &plan);
         if (!NT_SUCCESS(status)) {
+            ExReleaseRundownProtection(&Ctx->IoRundown);
             return status;
         }
 
@@ -704,6 +713,8 @@ static NTSTATUS UkeUartReconfigureLinePassive(
         }
         WdfInterruptReleaseLock(Ctx->Interrupt);
     }
+
+    ExReleaseRundownProtection(&Ctx->IoRundown);
 
     if (Ctx->TelemetryWorkItem != NULL) {
         WdfWorkItemEnqueue(Ctx->TelemetryWorkItem);
@@ -929,16 +940,16 @@ BOOLEAN UkeUartEvtInterruptIsr(_In_ WDFINTERRUPT Interrupt, _In_ ULONG MessageID
             if (ctx->WaitMask & SERIAL_EV_TXEMPTY) {
                 ctx->PendingWaitEvents |= SERIAL_EV_TXEMPTY;
             }
-            if (ctx->TxReadyNotification) {
-                ctx->TxReadyNotification = FALSE;
-                ctx->TxReadyPending = TRUE;
-                queueDpc = TRUE;
-            }
-            if (ctx->TxDrainActive) {
-                ctx->TxDrainActive = FALSE;
-                ctx->TxDrainPending = TRUE;
-                queueDpc = TRUE;
-            }
+        }
+        if (ctx->TxReadyNotification) {
+            ctx->TxReadyNotification = FALSE;
+            ctx->TxReadyPending = TRUE;
+            queueDpc = TRUE;
+        }
+        if (ctx->TxDrainActive) {
+            ctx->TxDrainActive = FALSE;
+            ctx->TxDrainPending = TRUE;
+            queueDpc = TRUE;
         }
     }
 
@@ -1267,10 +1278,10 @@ NTSTATUS UkeUartEvtPrepareHardware(
     hwParam1 = UkeRead32(ctx, UKE_SE_HW_PARAM_1);
     ctx->TxFifoWords = (hwParam0 >> 16) & UKE_SE_HW_PARAM_FIFO_DEPTH_MASK;
     ctx->RxFifoWords = (hwParam1 >> 16) & UKE_SE_HW_PARAM_FIFO_DEPTH_MASK;
-    if (ctx->TxFifoWords == 0U || ctx->TxFifoWords > 64U) {
+    if (ctx->TxFifoWords == 0U || ctx->TxFifoWords > 256U) {
         ctx->TxFifoWords = 16U;
     }
-    if (ctx->RxFifoWords == 0U || ctx->RxFifoWords > 64U) {
+    if (ctx->RxFifoWords == 0U || ctx->RxFifoWords > 256U) {
         ctx->RxFifoWords = 16U;
     }
 
@@ -1342,6 +1353,7 @@ NTSTATUS UkeUartEvtD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE Pr
         UkeUartStartRxLocked(ctx);
     }
     WdfInterruptReleaseLock(ctx->Interrupt);
+    ExReInitializeRundownProtection(&ctx->IoRundown);
 
     if (ctx->TelemetryWorkItem != NULL) {
         WdfWorkItemEnqueue(ctx->TelemetryWorkItem);
@@ -1357,16 +1369,16 @@ NTSTATUS UkeUartEvtD0Exit(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE Tar
 
     UNREFERENCED_PARAMETER(TargetState);
 
-    WdfInterruptAcquireLock(ctx->Interrupt);
-    canStopHw = (ctx->SeBase != NULL && ctx->ClocksReady) ? TRUE : FALSE;
+    /* EvtDeviceD0Exit runs after EvtInterruptDisable; never call WdfInterruptAcquireLock here. */
     ctx->InD0 = FALSE;
+    ExWaitForRundownProtectionRelease(&ctx->IoRundown);
+    canStopHw = (ctx->SeBase != NULL && ctx->ClocksReady) ? TRUE : FALSE;
     ctx->TxActive = FALSE;
     ctx->TxPendingInFifo = 0U;
     ctx->TxDrainActive = FALSE;
     if (canStopHw) {
         UkeUartDisableIrqsLocked(ctx);
     }
-    WdfInterruptReleaseLock(ctx->Interrupt);
 
     if (canStopHw) {
         UkeUartStopCommand(ctx, UKE_GENI_S_CMD_CTRL, UKE_GENI_S_ACTIVE, UKE_GENI_S_IRQ_CLEAR, UKE_S_IRQ_CMD_CANCEL | UKE_S_IRQ_CMD_ABORT);
@@ -2145,6 +2157,8 @@ NTSTATUS UkeUartEvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT Devi
     ctx = UkeUartGetCtx(device);
     RtlZeroMemory(ctx, sizeof(*ctx));
     ctx->Device = device;
+    ExInitializeRundownProtection(&ctx->IoRundown);
+    ExRundownCompleted(&ctx->IoRundown);
     ctx->LineCfg.BaudRate = UKE_UART_DEFAULT_BAUD;
     ctx->LineCfg.DataBits = 8U;
     ctx->LineCfg.StopBits = UKE_UART_STOP_1;

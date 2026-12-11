@@ -79,6 +79,20 @@ extern "C" {
 #define UFS_HCS_UPMCRS_LOCAL  (0x1u << 8)
 #define UFS_HCS_UPMCRS_BUSY   (0x0u << 8)
 
+/* CAP and Auto-Hibern8 Idle Timer: 10-bit count, 3-bit decimal scale in us. */
+#define UFS_CAP_AH8           (1u << 23)
+#define UFS_CAP_64AS          (1u << 24)
+#define UFS_AHIT_TIMER_MAX    1023u
+#define UFS_AHIT_SCALE_SHIFT  10u
+#define UFS_AHIT_DEFAULT_MS   150u
+#define UFS_AHIT_MAX_MS       102300u
+
+/* Pad 7 UFS user-LUN layout, in native logical blocks. */
+#define UFS_UKE_BLOCK_BYTES       4096u
+#define UFS_UKE_WINDOWS_LUN      0u
+#define UFS_UKE_WINDOWS_FIRST    32455424ull
+#define UFS_UKE_WINDOWS_LAST     61949946ull
+
 /* HCE register */
 #define UFS_HCE_ENABLE        (1u << 0)
 
@@ -148,8 +162,10 @@ extern "C" {
 #define UFS_TM_RESP_COMPLETE            0x00u
 #define UFS_TM_RESP_SUCCEEDED           0x08u
 
-#define UFS_UPIU_CMD_FLAG_READ    0x40u
-#define UFS_UPIU_CMD_FLAG_WRITE   0x20u
+#define UFS_UPIU_CMD_FLAG_READ      0x40u
+#define UFS_UPIU_CMD_FLAG_WRITE     0x20u
+#define UFS_UPIU_RSP_FLAG_OVERFLOW  0x40u
+#define UFS_UPIU_RSP_FLAG_UNDERFLOW 0x20u
 
 #define UFS_QUERY_FUNC_STD_READ   0x01u
 #define UFS_QUERY_FUNC_STD_WRITE  0x81u
@@ -173,8 +189,11 @@ extern "C" {
 #define UFS_DUMP_MAX_SCSI_SLOTS   1u
 #define UFS_DUMP_INTERNAL_SLOT    0u
 #define UFS_DUMP_MAX_XFER_BYTES   (64u * 1024u)
-#define UFS_DUMP_MAX_PRDT_BREAKS  16u /* 17 pages covers 64 KiB even unaligned */
-#define UFS_DUMP_MAX_PRDT_ENTRIES 32u
+#define UFS_DUMP_MAX_PRDT_BREAKS  (UFS_DUMP_MAX_XFER_BYTES / 4096u)
+#define UFS_DUMP_MAX_PRDT_ENTRIES (UFS_DUMP_MAX_PRDT_BREAKS + 1u)
+#define UFS_DUMP_BOUNCE_BYTES     (16u * 1024u)
+#define UFS_DUMP_IO_TIMEOUT_US    5000000u
+#define UFS_DUMP_FLUSH_TIMEOUT_MS 10000u
 
 #define UFS_UCD_RESP_OFFSET_BYTES 0x0080u
 #define UFS_UCD_RESP_MAX_BYTES    0x0080u
@@ -271,7 +290,7 @@ typedef struct _UKE_UFS_UCD_SLOT {
 /* Pool sizing: 4096 alignment headroom + 4096 header block + N * 4096 UCD slots (+ 16 KiB normal-mode RPMB bounce) */
 #define UFS_RPMB_BOUNCE_BYTES        16384u /* 32 * 512B RPMB frames, normal mode ONLY */
 #define UFS_UNCACHED_POOL_BYTES      (4096u + 4096u + (UFS_MAX_TRD_SLOTS * UFS_UCD_SLOT_STRIDE_BYTES) + UFS_RPMB_BOUNCE_BYTES)
-#define UFS_DUMP_UNCACHED_POOL_BYTES (4096u + 4096u + UFS_UCD_SLOT_STRIDE_BYTES) /* 12 KiB <= 32 KiB dump cap */
+#define UFS_DUMP_UNCACHED_POOL_BYTES (4096u + 4096u + UFS_UCD_SLOT_STRIDE_BYTES + UFS_DUMP_BOUNCE_BYTES)
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(UFS_DUMP_UNCACHED_POOL_BYTES <= 32768u, "Dump mode uncached pool must not exceed 32 KiB");

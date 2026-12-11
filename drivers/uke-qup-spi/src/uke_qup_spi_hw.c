@@ -114,15 +114,36 @@ void UkeSpiCalcPacking(
         /* 4 x 8-bit MSB-first vectors filling one 32-bit FIFO word */
         cfg0 = UKE_PACKING_8BIT_CFG0;
         cfg1 = UKE_PACKING_8BIT_CFG1;
+    } else if (bitsPerWord < 8U) {
+        /* Pack 4 words per 32-bit FIFO entry (each word occupies an 8-bit lane) */
+        uke_u32 v0 = BuildPackVec(bitsPerWord - 1U, bitsPerWord, 0U);
+        uke_u32 v1 = BuildPackVec(8U + bitsPerWord - 1U, bitsPerWord, 0U);
+        uke_u32 v2 = BuildPackVec(16U + bitsPerWord - 1U, bitsPerWord, 0U);
+        uke_u32 v3 = BuildPackVec(24U + bitsPerWord - 1U, bitsPerWord, 1U);
+        cfg0 = v0 | (v1 << 10);
+        cfg1 = v2 | (v3 << 10);
     } else if (bitsPerWord <= 16U) {
-        uke_u32 vec0 = BuildPackVec(bitsPerWord - 1U, (bitsPerWord <= 8U) ? bitsPerWord : 8U, 0U);
-        uke_u32 vec1 = BuildPackVec((2U * bitsPerWord) - 1U, (bitsPerWord <= 8U) ? bitsPerWord : 8U, 1U);
-        cfg0 = vec0 | (vec1 << 10);
-        cfg1 = 0U;
+        /* 1 word per 16-bit lane (2 words per 32-bit FIFO entry): high (bpw-8) bits then low 8 bits */
+        uke_u32 hiBits = (uke_u32)bitsPerWord - 8U;
+        uke_u32 v0 = BuildPackVec((uke_u32)bitsPerWord - 1U, hiBits, 0U);
+        uke_u32 v1 = BuildPackVec(7U, 8U, 0U);
+        uke_u32 v2 = BuildPackVec(16U + (uke_u32)bitsPerWord - 1U, hiBits, 0U);
+        uke_u32 v3 = BuildPackVec(23U, 8U, 1U);
+        cfg0 = v0 | (v1 << 10);
+        cfg1 = v2 | (v3 << 10);
     } else {
-        /* Fallback: single word per FIFO entry */
-        cfg0 = BuildPackVec(bitsPerWord - 1U, 8U, 1U);
-        cfg1 = 0U;
+        /* 17..32 bits: 1 word per 32-bit FIFO entry, split into 3 or 4 MSB-first vectors (<= 8 bits each) */
+        uke_u32 rem = (uke_u32)bitsPerWord;
+        uke_u32 vecs[4] = { 0U, 0U, 0U, 0U };
+        uke_u32 idx = 0U;
+        while (rem > 0U && idx < 4U) {
+            uke_u32 chunk = (rem > 8U) ? 8U : rem;
+            uke_u32 stop = (rem <= 8U) ? 1U : 0U;
+            vecs[idx++] = BuildPackVec(rem - 1U, chunk, stop);
+            rem -= chunk;
+        }
+        cfg0 = vecs[0] | (vecs[1] << 10);
+        cfg1 = vecs[2] | (vecs[3] << 10);
     }
 
     if (outTxCfg0) *outTxCfg0 = cfg0;

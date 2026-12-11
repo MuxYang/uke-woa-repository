@@ -121,7 +121,7 @@ typedef int                 uke_bool;
 #define UKE_GENI_OUTPUT_CTRL_DEFAULT    0x0000007FU
 #define UKE_SE_DMA_GENERAL_CFG_DEFAULT  0x0000000FU
 #define UKE_SE_DMA_RESET_DONE           (1U << 3)
-#define UKE_SE_HW_PARAM_FIFO_DEPTH_MASK 0x0000003FU
+#define UKE_SE_HW_PARAM_FIFO_DEPTH_MASK 0x000000FFU
 #define UKE_GENI_M_ACTIVE           (1U << 0)
 #define UKE_GENI_S_ACTIVE           (1U << 12)
 #define UKE_SER_CLK_EN              (1U << 0)

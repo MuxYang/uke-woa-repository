@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Build and offline-verify UKE clean-room SM7675 UFS StorPort miniport and driver package."""
 from pathlib import Path
+import argparse
 import hashlib
 import json
 import os
@@ -8,6 +9,9 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parent
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--no-catalog', action='store_true', help='Check signability without generating a catalog')
+args = parser.parse_args()
 VC = Path(os.environ.get("UKE_MSVC_DIR", ""))
 if not VC.is_dir():
     raise SystemExit("UKE_MSVC_DIR must point to the MSVC toolset directory")
@@ -123,12 +127,14 @@ infverif = WDK_X64 / f'tools/{VERSION}/x64/infverif.exe'
 infverif_out = run_step([str(infverif), '/v', str(pkg_inf)], OUT_PKG, os.environ.copy(), OUT_PKG / 'infverif.log')
 
 inf2cat = WDK_X64 / f'bin/{VERSION}/x86/Inf2Cat.exe'
-inf2cat_out = run_step(
-    [str(inf2cat), f'/driver:{OUT_PKG}', '/os:10_VB_ARM64'],
+catalog_args = ['/nocat'] if args.no_catalog else []
+run_step(
+    [str(inf2cat), f'/driver:{OUT_PKG}', '/os:10_VB_ARM64', *catalog_args],
     OUT_PKG, os.environ.copy(), OUT_PKG / 'inf2cat.log'
 )
 pkg_cat = OUT_PKG / 'uke_ufs.cat'
-assert pkg_cat.exists(), 'Inf2Cat did not produce uke_ufs.cat'
+if not args.no_catalog:
+    assert pkg_cat.stat().st_size > 0, 'Inf2Cat did not produce a non-empty uke_ufs.cat'
 
 manifest = {
     'status': 'OFFLINE BUILT & VERIFIED; PHYSICAL TEST DEFERRED',
@@ -138,11 +144,12 @@ manifest = {
     'arm64_sys_bytes': sys_unsigned.stat().st_size,
     'arm64_sys_sha256': sha(sys_unsigned),
     'inf_sha256': sha(pkg_inf),
-    'cat_bytes': pkg_cat.stat().st_size,
-    'cat_sha256': sha(pkg_cat),
+    'catalog_generated': not args.no_catalog,
     'infverif_passed': True,
     'inf2cat_passed': True,
-    'signing': 'unsigned (package ready for diagnostic test-signing on VM via osslsigncode)',
+    'signing': 'unsigned',
 }
+if not args.no_catalog:
+    manifest.update(cat_bytes=pkg_cat.stat().st_size, cat_sha256=sha(pkg_cat))
 (OUT / 'build-manifest.json').write_text(json.dumps(manifest, indent=2), encoding='utf-8')
 print(json.dumps(manifest, indent=2))

@@ -764,6 +764,8 @@ static VOID UkeI2cCompleteRequest(PUKE_I2C_DEV_CTX Ctx, NTSTATUS FinalStatus)
         return;
     }
 
+    ExReleaseRundownProtection(&Ctx->IoRundown);
+
     if (NT_SUCCESS(FinalStatus)) {
         WdfRequestSetInformation((WDFREQUEST)req, totalBytes);
     }
@@ -783,14 +785,8 @@ static VOID UkeI2cCompleteRequest(PUKE_I2C_DEV_CTX Ctx, NTSTATUS FinalStatus)
 
 static VOID UkeI2cSnapshotGicdDiag(_In_ PUKE_I2C_DEV_CTX Ctx)
 {
-    uke_u32 v = 0U;
-    /* SM7675 GICv3 Distributor @ 0x17100000: word 12 covers INTID 384..415 (bit1=385 I2C0, bit4=388 I2C3) */
-    if (NT_SUCCESS(UkeMapReadPage32(0x171000B0ULL, &v))) { Ctx->GicdGrp = v; }
-    if (NT_SUCCESS(UkeMapReadPage32(0x17100130ULL, &v))) { Ctx->GicdEn = v; }
-    if (NT_SUCCESS(UkeMapReadPage32(0x17100230ULL, &v))) { Ctx->GicdPend = v; }
-    if (NT_SUCCESS(UkeMapReadPage32(0x17100330ULL, &v))) { Ctx->GicdAct = v; }
-    if (NT_SUCCESS(UkeMapReadPage32(0x17106000ULL + (388ULL * 8ULL), &v))) { Ctx->GicdRoute388 = v; }
-    if (NT_SUCCESS(UkeMapReadPage32(0x17106000ULL + (385ULL * 8ULL), &v))) { Ctx->GicdRoute385 = v; }
+    /* Avoid raw GICD MMIO mapping (0x17100000) from a peripheral driver. */
+    UNREFERENCED_PARAMETER(Ctx);
 }
 
 static VOID UkeI2cExecutePolled(_In_ PUKE_I2C_DEV_CTX ctx)
@@ -1310,9 +1306,14 @@ static VOID UkeI2cProcessTransferListImpl(
     {
         uke_u32 localSeq;
 
+        if (!ExAcquireRundownProtection(&ctx->IoRundown)) {
+            SpbRequestComplete(Request, STATUS_DEVICE_NOT_READY);
+            return;
+        }
         WdfSpinLockAcquire(ctx->ReqLock);
         if (ctx->ActiveRequest != NULL) {
             WdfSpinLockRelease(ctx->ReqLock);
+            ExReleaseRundownProtection(&ctx->IoRundown);
             SpbRequestComplete(Request, STATUS_DEVICE_BUSY);
             return;
         }
@@ -1374,7 +1375,7 @@ static VOID UkeI2cProcessTransferList(
 )
 {
     PUKE_I2C_DEV_CTX ctx = UkeI2cGetDevCtx(Controller);
-    if (ctx == NULL || InterlockedCompareExchange(&ctx->InD0, 0, 0) == 0) {
+    if (ctx == NULL || !ctx->EngineUsable || InterlockedCompareExchange(&ctx->InD0, 0, 0) == 0) {
         SpbRequestComplete(Request, STATUS_DEVICE_NOT_READY);
         return;
     }
