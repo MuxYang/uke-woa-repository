@@ -138,6 +138,35 @@ static inline int UkeKbdIrqGuardStep(uke_u32 *remaining, int current, int unheal
 #define UKE_KBD_HEALTH_ACTION_REACTIVATE             0x00000004U
 #define UKE_KBD_HEALTH_ACTION_POWER_CYCLE            0x00000008U
 
+/*
+ * Idle / Modern Standby (DRIPS) recovery gate.
+ *
+ * The MCU can silently lose its authenticated state, or stop answering at all,
+ * while the driver still believes the pogo link is connected: no
+ * Disconnected -> Connected transition is observed, so the hot-plug
+ * reactivation path never arms. An idle keyboard must stay untouched (no
+ * probe, no power cycle), therefore the gate only opens on hard evidence that
+ * the link is dead: a dropped Auth bit in PogoRawStatus, or a complete absence
+ * of frames and interrupts.
+ */
+#define UKE_KBD_IDLE_LINK_SILENT_SECONDS 10U
+#define UKE_KBD_IDLE_AUTH_LOST_SECONDS   3U
+
+#define UKE_KBD_IDLE_REC_NONE 0
+#define UKE_KBD_IDLE_REC_ARM  1
+
+static inline int UkeKbdIdleRecoveryArmed(int connected, int hostInitDone, int authBitLost,
+                                          unsigned silentSeconds, unsigned authLostSeconds)
+{
+    if (!connected || !hostInitDone) {
+        return UKE_KBD_IDLE_REC_NONE;
+    }
+    if (authBitLost && authLostSeconds >= UKE_KBD_IDLE_AUTH_LOST_SECONDS) {
+        return UKE_KBD_IDLE_REC_ARM;
+    }
+    return silentSeconds >= UKE_KBD_IDLE_LINK_SILENT_SECONDS ? UKE_KBD_IDLE_REC_ARM : UKE_KBD_IDLE_REC_NONE;
+}
+
 typedef struct _UKE_KBD_HEALTH_STATE {
     uke_u64 LastInputTick;       /* time of the last observed VHF input (100 ns) */
     uke_u64 LastProbeTick;       /* time the last probe was armed (100 ns) */

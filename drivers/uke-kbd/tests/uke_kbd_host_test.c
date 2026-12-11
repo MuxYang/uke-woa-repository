@@ -4,6 +4,31 @@
 #include <string.h>
 #include "uke_kbd_proto.h"
 
+static void TestIdleRecoveryGate(int *passCount, int *failCount)
+{
+    int ok;
+
+    /* Idle keyboard on a live link must never arm recovery. */
+    ok = (UkeKbdIdleRecoveryArmed(1, 1, 0, 0U, 0U) == UKE_KBD_IDLE_REC_NONE) &&
+         (UkeKbdIdleRecoveryArmed(1, 1, 0, UKE_KBD_IDLE_LINK_SILENT_SECONDS - 1U, 0U) == UKE_KBD_IDLE_REC_NONE);
+    if (ok) { (*passCount)++; } else { (*failCount)++; }
+
+    /* A dropped Auth bit only arms after the debounce window. */
+    ok = (UkeKbdIdleRecoveryArmed(1, 1, 1, 0U, UKE_KBD_IDLE_AUTH_LOST_SECONDS - 1U) == UKE_KBD_IDLE_REC_NONE) &&
+         (UkeKbdIdleRecoveryArmed(1, 1, 1, 0U, UKE_KBD_IDLE_AUTH_LOST_SECONDS) == UKE_KBD_IDLE_REC_ARM);
+    if (ok) { (*passCount)++; } else { (*failCount)++; }
+
+    /* A silent link arms regardless of the Auth bit. */
+    ok = (UkeKbdIdleRecoveryArmed(1, 1, 0, UKE_KBD_IDLE_LINK_SILENT_SECONDS, 0U) == UKE_KBD_IDLE_REC_ARM) &&
+         (UkeKbdIdleRecoveryArmed(1, 1, 1, UKE_KBD_IDLE_LINK_SILENT_SECONDS, 0U) == UKE_KBD_IDLE_REC_ARM);
+    if (ok) { (*passCount)++; } else { (*failCount)++; }
+
+    /* Disconnected pogo or unfinished host init never arms. */
+    ok = (UkeKbdIdleRecoveryArmed(0, 1, 1, 999U, 999U) == UKE_KBD_IDLE_REC_NONE) &&
+         (UkeKbdIdleRecoveryArmed(1, 0, 1, 999U, 999U) == UKE_KBD_IDLE_REC_NONE);
+    if (ok) { (*passCount)++; } else { (*failCount)++; }
+}
+
 static void TestInputRelease(void)
 {
     const uke_u8 keyboard[UKE_KBD_REPORT_LEN_KBD] = { UKE_KBD_REPORT_ID_KBD, 0x02U, 0U, 0x04U };
@@ -1020,11 +1045,12 @@ int main(void)
         int extFail = 0;
         TestNanosicAuditExtensions(&extPass, &extFail);
         TestHealthWatchdog(&extPass, &extFail);
+        TestIdleRecoveryGate(&extPass, &extFail);
         TestInputRelease();
         TestSlateModeLogic(&extPass, &extFail);
         TestNativeBacklightProto(&extPass, &extFail);
         TestWinCtrlBacklightCombo(&extPass, &extFail);
-        if (extFail != 0 || extPass != 30) {
+        if (extFail != 0 || extPass != 34) {
             printf("UKE_KBD_HOST_TEST=FAIL (extPass=%d extFail=%d)\n", extPass, extFail);
             return 1;
         }

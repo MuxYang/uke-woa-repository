@@ -192,6 +192,10 @@ typedef struct _UKE_KBD_CTX {
     LONG            LastProbeReadStatus;
     volatile LONG64 LastInputTick;         /* 100 ns interrupt time of the newest VHF input */
     volatile LONG64 LastProbeSentTick;     /* completed-write time of the outstanding probe */
+    volatile LONG64 LastLinkActivityTick; /* 100 ns interrupt time of the newest frame or ISR */
+    volatile LONG   IdleAuthLostTicks;    /* consecutive 1 Hz samples with the Auth bit clear */
+    ULONG           IdleRecoveryCount;    /* gated idle/DRIPS recoveries started */
+    ULONG           IdleRecoveryLastAction; /* last UKE_KBD_HEALTH_ACTION_* executed */
     UKE_KBD_HEALTH_STATE Health;
 
     BOOLEAN         InHostInit;
@@ -1108,6 +1112,8 @@ static NTSTATUS UkeKbdReadAndDispatchOnce(_In_ PUKE_KBD_CTX Ctx)
      */
     if (validHdr) {
         InterlockedExchange(&Ctx->ProbeReplySeen, 1);
+        /* Any valid frame proves the MCU link is alive: keep the idle/DRIPS gate closed. */
+        InterlockedExchange64(&Ctx->LastLinkActivityTick, (LONG64)KeQueryInterruptTime());
     }
 
     /*
@@ -2057,7 +2063,12 @@ static VOID UkeKbdRunPendingReactivation(_In_ PUKE_KBD_CTX Ctx)
     if (request == 0) {
         return;
     }
-    /* Only genuine Pogo hotplug (Disconnected -> Connected) re-runs activation; no watchdog power-cycle/reset. */
+    if (request == (LONG)UKE_KBD_HEALTH_ACTION_POWER_CYCLE) {
+        /* Gated idle/DRIPS recovery only: one bounded MCU reset-pin pulse before activation. */
+        UkeKbdSampleGpioStatusPin(Ctx);
+        UkeKbdPulseResetPin(Ctx);
+    }
+    /* Genuine Pogo hotplug and gated idle/DRIPS recovery both re-run activation. */
     UkeKbdActivateKeyboardAndTouchpad(Ctx);
 }
 
@@ -2226,6 +2237,7 @@ static BOOLEAN EvtInterruptIsr(_In_ WDFINTERRUPT Interrupt, _In_ ULONG MessageID
     UNREFERENCED_PARAMETER(MessageID);
 
     InterlockedIncrement(&ctx->IsrCount);
+    InterlockedExchange64(&ctx->LastLinkActivityTick, (LONG64)KeQueryInterruptTime());
     if (InterlockedCompareExchange(&ctx->DeviceReady, 0, 0) == 0) {
         return TRUE;
     }
@@ -2609,6 +2621,9 @@ static VOID EvtDiagWorkItem(_In_ WDFWORKITEM WorkItem)
         UkeKbdWriteParamDword(L"IrqPinLatched", READ_REGISTER_ULONG(&ctx->TlmmPin116[3U]) & 1U);
     }
     UkeKbdWriteParamDword(L"ProbeCount", (ULONG)InterlockedCompareExchange(&ctx->ProbeCount, 0, 0));
+    UkeKbdWriteParamDword(L"IdleRecoveryCount", ctx->IdleRecoveryCount);
+    UkeKbdWriteParamDword(L"IdleRecoveryLastAction", ctx->IdleRecoveryLastAction);
+    UkeKbdWriteParamDword(L"IdleAuthLostTicks", (ULONG)InterlockedCompareExchange(&ctx->IdleAuthLostTicks, 0, 0));
     UkeKbdWriteParamDword(L"ProbeStatusCount", (ULONG)InterlockedCompareExchange(&ctx->ProbeStatusCount, 0, 0));
     UkeKbdWriteParamDword(L"ProbeFailCount", (ULONG)InterlockedCompareExchange(&ctx->ProbeFailCount, 0, 0));
     UkeKbdWriteParamDword(L"ProbeFailStreak", (ULONG)InterlockedCompareExchange(&ctx->ProbeFailStreak, 0, 0));
@@ -2779,20 +2794,107 @@ static BOOLEAN UkeKbdHealthWatchdog(_In_ PUKE_KBD_CTX Ctx)
 {
     ULONGLONG now;
     LONG64 lastInput;
+    LONG64 lastActivity;
+    ULONG silentSeconds = 0U;
+    ULONG authLostSeconds;
+    uke_u32 actions;
+    BOOLEAN authBitLost;
 
     if (InterlockedCompareExchange(&Ctx->HostInitDone, 0, 0) == 0 ||
         (Ctx->LastPogoRawStatus & 0x01U) == 0U) {
         UkeKbdHealthInit(&Ctx->Health, Ctx->VhfReportCount);
         InterlockedExchange(&Ctx->HealthStallTicks, 0);
         InterlockedExchange(&Ctx->InputStallTicks, 0);
+        InterlockedExchange(&Ctx->IdleAuthLostTicks, 0);
         return FALSE;
+    }
+
+    now = KeQueryInterruptTime();
+    lastActivity = InterlockedCompareExchange64(&Ctx->LastLinkActivityTick, 0, 0);
+    if (lastActivity != 0LL && now > (ULONGLONG)lastActivity) {
+        silentSeconds = (ULONG)((now - (ULONGLONG)lastActivity) / 10000000ULL);
+    }
+    authBitLost = (Ctx->LastPogoRawStatus & 0x04U) == 0U;
+    if (authBitLost) {
+        InterlockedIncrement(&Ctx->IdleAuthLostTicks);
+    } else {
+        InterlockedExchange(&Ctx->IdleAuthLostTicks, 0);
+    }
+    authLostSeconds = (ULONG)InterlockedCompareExchange(&Ctx->IdleAuthLostTicks, 0, 0);
+
+    /*
+     * Modern Standby / DRIPS can leave the MCU unauthenticated or silent while the
+     * driver still sees a connected pogo: no Disconnected -> Connected transition
+     * arms reactivation, and the retired probe/power-cycle fallback is gone. Re-arm
+     * the host-tested health state machine, but only on hard evidence that the link
+     * is dead, so an idle keyboard is never probed or power-cycled.
+     */
+    if (UkeKbdIdleRecoveryArmed(TRUE, TRUE, authBitLost, silentSeconds, authLostSeconds) ==
+        UKE_KBD_IDLE_REC_ARM) {
+        LONG64 sentTick = InterlockedCompareExchange64(&Ctx->LastProbeSentTick, 0, 0);
+
+        actions = UkeKbdHealthTick(
+            &Ctx->Health,
+            Ctx->VhfReportCount,
+            (uke_u64)InterlockedCompareExchange64(&Ctx->LastInputTick, 0, 0),
+            (uke_u64)sentTick,
+            (uke_u8)(InterlockedCompareExchange(&Ctx->ProbeStatusSeen, 0, 0) != 0),
+            (uke_u8)(InterlockedCompareExchange(&Ctx->HeldInputMask, 0, 0) != 0),
+            (uke_u64)now);
+
+        InterlockedExchange(&Ctx->HealthStallTicks, (LONG)Ctx->Health.InputStallTicks);
+        InterlockedExchange(&Ctx->InputStallTicks, (LONG)Ctx->Health.InputStallTicks);
+        InterlockedExchange(&Ctx->ProbeFailStreak, (LONG)Ctx->Health.ProbeFailStreak);
+        InterlockedExchange(&Ctx->ProbeNoInputCount, (LONG)Ctx->Health.ProbeNoInputCount);
+        InterlockedExchange(&Ctx->ProbeOutstanding, Ctx->Health.ProbeOutstanding ? 1L : 0L);
+
+        if ((actions & UKE_KBD_HEALTH_ACTION_PROBE_TIMEOUT) != 0U) {
+            InterlockedIncrement(&Ctx->ProbeFailCount);
+            InterlockedExchange(&Ctx->ProbeTimeoutPending, 1);
+            InterlockedExchange(&Ctx->DiagDirty, 1);
+        }
+
+        if ((actions & UKE_KBD_HEALTH_ACTION_REACTIVATE) != 0U) {
+            LONG request = (actions & UKE_KBD_HEALTH_ACTION_POWER_CYCLE) != 0U
+                ? (LONG)UKE_KBD_HEALTH_ACTION_POWER_CYCLE : 1L;
+            InterlockedIncrement(&Ctx->WatchdogTriggerCount);
+            InterlockedExchange(&Ctx->HealthStallPending, 1);
+            InterlockedCompareExchange(&Ctx->NeedReactivate, request, 0);
+            InterlockedExchange(&Ctx->DiagDirty, 1);
+            InterlockedExchange(&Ctx->IrqPending, 1);
+            if (Ctx->ReadWorkItem != NULL) {
+                WdfWorkItemEnqueue(Ctx->ReadWorkItem);
+            }
+        }
+
+        if ((actions & UKE_KBD_HEALTH_ACTION_SEND_PROBE) != 0U) {
+            InterlockedExchange64(&Ctx->LastProbeSentTick, 0);
+            InterlockedExchange(&Ctx->ProbeReplySeen, 0);
+            InterlockedExchange(&Ctx->ProbeStatusSeen, 0);
+            InterlockedExchange(&Ctx->ProbeKbdVerSeen, 0);
+            InterlockedExchange(&Ctx->ProbeOutstanding, 1);
+            InterlockedExchange(&Ctx->ProbePending, 1);
+            InterlockedExchange(&Ctx->IrqPending, 1);
+            InterlockedExchange(&Ctx->DiagDirty, 1);
+            if (Ctx->ReadWorkItem != NULL) {
+                WdfWorkItemEnqueue(Ctx->ReadWorkItem);
+            }
+        } else if (Ctx->Health.ProbeOutstanding == 0U) {
+            InterlockedExchange(&Ctx->ProbePending, 0);
+        }
+
+        if (actions != UKE_KBD_HEALTH_ACTION_NONE) {
+            Ctx->IdleRecoveryCount++;
+            Ctx->IdleRecoveryLastAction = (ULONG)actions;
+            InterlockedExchange(&Ctx->DiagDirty, 1);
+            return TRUE;
+        }
     }
 
     if (InterlockedCompareExchange(&Ctx->HeldInputMask, 0, 0) == 0) {
         return FALSE;
     }
 
-    now = KeQueryInterruptTime();
     lastInput = InterlockedCompareExchange64(&Ctx->LastInputTick, 0, 0);
     if (lastInput != 0LL && now >= (ULONGLONG)lastInput &&
         (now - (ULONGLONG)lastInput) >= UKE_KBD_HEALTH_INPUT_ARM_WINDOW_100NS) {

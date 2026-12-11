@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-11T19:01:39",
+  "generated_at": "2026-12-11T20:45:36",
   "woa_root": "redacted-local-workspace",
   "repo_root": "redacted-local-workspace",
   "file_count": 415,
@@ -1026,8 +1026,8 @@
     },
     {
       "path": "drivers/uke-kbd/README.md",
-      "size": 1466,
-      "sha256": "80e4e22ff91a06932cc3247ec31da8e285356390d6d8f2af5d669dcc5cbeb1ff"
+      "size": 2206,
+      "sha256": "3454e2dd6b547d9d68a3fe1de4c6f8483774137ec5988e1ad04daf2fb79b7a69"
     },
     {
       "path": "drivers/uke-kbd/build.py",
@@ -1036,8 +1036,8 @@
     },
     {
       "path": "drivers/uke-kbd/src/uke_kbd.c",
-      "size": 147044,
-      "sha256": "5911fd1ae31d31c372fe2d67d2819613099f7062124763018079c416c66e5085"
+      "size": 152259,
+      "sha256": "c18cf4ac29af9c8a1e60609b97cb8e5e1213b5431851882491daa32cc3de0fde"
     },
     {
       "path": "drivers/uke-kbd/src/uke_kbd_proto.c",
@@ -1046,13 +1046,13 @@
     },
     {
       "path": "drivers/uke-kbd/src/uke_kbd_proto.h",
-      "size": 14381,
-      "sha256": "aac765a21bcdacc667e65b6009b4da8c28aa9f3db8ce7cca854aa874340f69bd"
+      "size": 15571,
+      "sha256": "7ec449f03302ff4aaf0fd884753af0dfcab9b643af319a81804dce3ad8353982"
     },
     {
       "path": "drivers/uke-kbd/tests/uke_kbd_host_test.c",
-      "size": 47170,
-      "sha256": "5700532e09f3766e70120617ce88f33473f50f0b2d540a3925299a4a1f6089db"
+      "size": 48578,
+      "sha256": "e3c02c727a9580665bdab4cc56cf1780b8b2555e5648fb5b83d8d5a0ecd46598"
     },
     {
       "path": "drivers/uke-kbd/uke_kbd.inf",
