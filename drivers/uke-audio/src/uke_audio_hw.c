@@ -2112,10 +2112,18 @@ static VOID UkeAudioReadRawMicSelectors(_In_ PUKE_AUDIO_HW_CTX Ctx, _Out_ UKE_AU
 {
     Raw->MicMapSel     = UkeAudioReadParamDword(Ctx, L"MicMapSel", UKE_AUDIO_MIC_MAP_DEFAULT);
     Raw->MicBiasFix    = UkeAudioReadParamDword(Ctx, L"MicBiasFix", UKE_AUDIO_MIC_BIAS_FIX_DEFAULT);
-    Raw->MicFrameSel   = UkeAudioReadParamDword(Ctx, L"MicFrameSel", UKE_AUDIO_MIC_FRAME_DEFAULT);
-    Raw->MicHCtrlSel   = UkeAudioReadParamDword(Ctx, L"MicHCtrlSel", UKE_AUDIO_MIC_HCTRL_LEGACY);
+    /*
+     * When a selector is absent from the registry, default to the vendor tuple.
+     * MicMapSel/MicBiasFix already default to the vendor map through their header
+     * defaults; frame shape, master HCTRL and the TXFE static init still defaulted
+     * to the legacy path, which leaves the WCD939x ADC silent on a Pad 7.
+     * The header defaults are deliberately left alone: the select helpers use them
+     * as the fail-closed fallback, so an explicit registry 0 still selects legacy.
+     */
+    Raw->MicFrameSel   = UkeAudioReadParamDword(Ctx, L"MicFrameSel", UKE_AUDIO_MIC_FRAME_VENDOR);
+    Raw->MicHCtrlSel   = UkeAudioReadParamDword(Ctx, L"MicHCtrlSel", UKE_AUDIO_MIC_HCTRL_SKIP);
     Raw->MicSnapEn     = UkeAudioReadParamDword(Ctx, L"MicSnapEn", UKE_AUDIO_MIC_SNAP_DEFAULT);
-    Raw->MicTxfeInit   = UkeAudioReadParamDword(Ctx, L"MicTxfeInit", UKE_AUDIO_MIC_TXFE_INIT_DEFAULT);
+    Raw->MicTxfeInit   = UkeAudioReadParamDword(Ctx, L"MicTxfeInit", UKE_AUDIO_MIC_TXFE_INIT_ON);
     Raw->MicInputSel   = UkeAudioReadParamDword(Ctx, L"MicInputSel", UKE_AUDIO_MIC_INPUT_DEFAULT);
     Raw->MicAdc3Gain   = UkeAudioReadParamDword(Ctx, L"MicAdc3Gain", UKE_AUDIO_MIC_ADC3_GAIN_DEFAULT);
     Raw->MicBias1Order = UkeAudioReadParamDword(Ctx, L"MicBias1Order", 0U);
