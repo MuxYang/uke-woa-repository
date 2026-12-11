@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-11T21:56:29",
+  "generated_at": "2026-12-11T23:46:59",
   "woa_root": "redacted-local-workspace",
   "repo_root": "redacted-local-workspace",
   "file_count": 415,
@@ -1456,8 +1456,8 @@
     },
     {
       "path": "drivers/uke-sensors/src/uke_sensors.c",
-      "size": 87080,
-      "sha256": "6276d38b14b4e616296e1e0e4dce182b27048210091cce43f2a0a69067f74016"
+      "size": 88928,
+      "sha256": "48f6f8e129d947efced96a6fe1da4fe5984b4574586abdd6ca133c59be1e9339"
     },
     {
       "path": "drivers/uke-sensors/src/uke_sensors_telemetry.h",
@@ -1497,7 +1497,7 @@
     {
       "path": "drivers/uke-sensors/uke_sensors.inf",
       "size": 1659,
-      "sha256": "75a43fa4728af2569e3f9278b1b1dd4594b4ed6dc7b2c686932114fcfe37ca41"
+      "sha256": "ba7f901f70d5daaf28266a4c7da0588025a229e3e11d018cd369a09661045af5"
     },
     {
       "path": "drivers/uke-soc-arb/build.py",
