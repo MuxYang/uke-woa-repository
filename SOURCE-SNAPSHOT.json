@@ -336,8 +336,8 @@
     },
     {
       "path": "drivers/uke-adsp/src/uke_adsp.c",
-      "size": 117995,
-      "sha256": "0e8c5475ba1e116bd8f64e08c0df142231d81e226427fd438186452f822c3e28"
+      "size": 118198,
+      "sha256": "26204676b2b29a28469e44557cd2d41dd02471511a104a3989051739dfdb34cc"
     },
     {
       "path": "drivers/uke-adsp/src/uke_adsp_fastrpc.c",

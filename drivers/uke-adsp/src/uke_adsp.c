@@ -1354,6 +1354,9 @@ static NTSTATUS UkeAdspArbConnectDiag(_Inout_ PUKE_ARB_CLIENT_SESSION Session)
 
     status = UkeArbClientQueryInterface(Session->TargetDevObj, &Session->If);
     if (!NT_SUCCESS(status) || Session->If.RegisterClient == NULL) {
+        if (NT_SUCCESS(status) && Session->If.InterfaceHeader.InterfaceDereference != NULL) {
+            Session->If.InterfaceHeader.InterfaceDereference(Session->If.InterfaceHeader.Context);
+        }
         ObDereferenceObject(Session->FileObj);
         RtlZeroMemory(Session, sizeof(*Session));
         UkeAdspWriteArbDiag(3U, status);
