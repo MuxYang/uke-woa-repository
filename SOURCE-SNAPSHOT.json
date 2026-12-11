@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-11T21:56:29",
+  "generated_at": "2026-12-11T22:28:05",
   "woa_root": "redacted-local-workspace",
   "repo_root": "redacted-local-workspace",
   "file_count": 415,
@@ -326,8 +326,8 @@
     },
     {
       "path": "drivers/uke-adsp/README.md",
-      "size": 974,
-      "sha256": "1df183b1ad5ec6d47befa9fef86d1a5c3c06bbc391789ff18396807ce3c6e851"
+      "size": 1306,
+      "sha256": "ac5d68c1b78bca23c03f81217bcca69d9d41c02c90409f6a0dc251659d46a631"
     },
     {
       "path": "drivers/uke-adsp/build.py",
@@ -336,8 +336,8 @@
     },
     {
       "path": "drivers/uke-adsp/src/uke_adsp.c",
-      "size": 115316,
-      "sha256": "c6e4a442b83a1156f493c06fb14fcfcb7640c96dcb7e371712c6c1b15c9c9827"
+      "size": 117995,
+      "sha256": "0e8c5475ba1e116bd8f64e08c0df142231d81e226427fd438186452f822c3e28"
     },
     {
       "path": "drivers/uke-adsp/src/uke_adsp_fastrpc.c",
@@ -387,7 +387,7 @@
     {
       "path": "drivers/uke-adsp/uke_adsp.inf",
       "size": 1326,
-      "sha256": "8a10b0b26d727d48832edaad77b32643e4dd750e24e1f04c488b87c6095b828d"
+      "sha256": "2c4fa5bc5d408ecaac609668313bcc9b876d4fe5aaaa612eb145ebb4bc2485c0"
     },
     {
       "path": "drivers/uke-audio/README.md",
