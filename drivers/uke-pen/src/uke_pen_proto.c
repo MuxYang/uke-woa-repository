@@ -540,9 +540,6 @@ static void UkePenHandleBodyGesture(UKE_PEN_STATE *state, uke_u8 code,
             if (state->HapticsEnabled) {
                 (void)UkePenHapticsEnqueue(state, 0x1003U, 70U, 1U, 0U, UKE_PEN_HAPTIC_DOUBLE_TAP, now);
             }
-        } else if (state->DoubleTapMode == UKE_PEN_DOUBLE_TAP_SHORTCUT) {
-            UkePenAuxPushKeyTap(state, 0x08U, 0x6EU); /* Win+F19 */
-            (void)UkePenHapticsEnqueue(state, 0x1003U, 80U, 1U, 0U, UKE_PEN_HAPTIC_DOUBLE_TAP, now);
         }
         break;
     case 0x03U: /* Touch-zone swipe UP / forward */
@@ -564,12 +561,6 @@ static void UkePenHandleBodyGesture(UKE_PEN_STATE *state, uke_u8 code,
     case 0x06U: /* Legacy M80p secondary action */
         if (state->BleModel == UKE_PEN_MODEL_M80P) {
             UkePenAuxPushKeyTap(state, 0x08U, (code == 0x05U) ? 0x6EU : 0x6FU);
-        }
-        break;
-    case 0x4BU: /* M80p screenshot button */
-    case 0x4EU: /* M80p writing button */
-        if (state->BleModel == UKE_PEN_MODEL_M80P) {
-            UkePenAuxPushKeyTap(state, 0x08U, (code == 0x4BU) ? 0x6FU : 0x6DU);
         }
         break;
     case 0x4BU: /* M80p screenshot button */
@@ -685,15 +676,6 @@ void UkePenSetConfig(
     }
     if (state->DoubleTapMode != UKE_PEN_DOUBLE_TAP_SECONDARY) {
         state->SecondaryBarrel = 0U;
-    }
-}
-
-void UkePenSetSqueezeMode(UKE_PEN_STATE *state, uke_u8 mode)
-{
-    mode = (mode == UKE_PEN_SQUEEZE_BARREL) ? mode : UKE_PEN_SQUEEZE_SHORTCUT;
-    if (state->SqueezeMode != mode) {
-        UkePenCancelSqueeze(state);
-        state->SqueezeMode = mode;
     }
 }
 

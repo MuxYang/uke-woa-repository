@@ -1306,9 +1306,6 @@ static VOID EvtIoSetConfig(PUKE_PEN_CTX ctx, WDFREQUEST Request, size_t InputBuf
                     (cfg->ConfigFlags & UKE_PEN_CONFIG_KEEP_DOUBLE_TAP) != 0U
                     ? ctx->State.DoubleTapMode : cfg->DoubleTapMode, cfg->SlideMode,
                     cfg->HapticsEnabled, cfg->TwistMode);
-    if ((cfg->ConfigFlags & UKE_PEN_CONFIG_SET_SQUEEZE_MODE) != 0U) {
-        UkePenSetSqueezeMode(&ctx->State, cfg->SqueezeMode);
-    }
     UkePenBuildReport(&ctx->State, (uke_u64)now, &report);
     UkePenEmitLocked(ctx, &report);
     WdfSpinLockRelease(ctx->Lock);

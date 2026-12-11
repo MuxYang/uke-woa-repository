@@ -140,11 +140,6 @@ typedef int64_t  uke_i64;
 #define UKE_PEN_DOUBLE_TAP_ERASER     0U
 #define UKE_PEN_DOUBLE_TAP_SECONDARY  1U
 #define UKE_PEN_DOUBLE_TAP_DISABLED   2U
-#define UKE_PEN_DOUBLE_TAP_SHORTCUT   3U
-
-#define UKE_PEN_SQUEEZE_BARREL        0U
-#define UKE_PEN_SQUEEZE_SHORTCUT      1U
-#define UKE_PEN_HAPTIC_DOUBLE_TAP     0x17U /* Reserved internal bridge tag. */
 
 #define UKE_PEN_HAPTIC_DOUBLE_TAP     0x17U /* Reserved internal bridge tag. */
 

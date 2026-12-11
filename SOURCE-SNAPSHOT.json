@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-11T18:30:02",
+  "generated_at": "2026-12-11T19:01:39",
   "woa_root": "redacted-local-workspace",
   "repo_root": "redacted-local-workspace",
   "file_count": 415,
@@ -1166,8 +1166,8 @@
     },
     {
       "path": "drivers/uke-pen/src/uke_pen.c",
-      "size": 66024,
-      "sha256": "5fd7557dceaea86aacdb356aef908966be52a70468a5bf607464833326b80a6c"
+      "size": 65887,
+      "sha256": "48af1ee523668dc61bc2cc93dc30c9ddf02844e4219703d386dd440cf94e0878"
     },
     {
       "path": "drivers/uke-pen/src/uke_pen_abi.h",
@@ -1186,13 +1186,13 @@
     },
     {
       "path": "drivers/uke-pen/src/uke_pen_proto.c",
-      "size": 64563,
-      "sha256": "61f986f9494938f3041ede1ed19c87af70ff517d1089745ddf529e7c22c2a8e2"
+      "size": 63815,
+      "sha256": "4883e9104a8da6b0f125f4581d7aa35264f67f28eaf3c8a80df94175b281e7ad"
     },
     {
       "path": "drivers/uke-pen/src/uke_pen_proto.h",
-      "size": 18385,
-      "sha256": "17fb91b6c15aa85899d882596115aa97f9abc5257ca10e32199a5a6ce3be658f"
+      "size": 18181,
+      "sha256": "3007377af51919e29f9c2bfe97214d212a380db570931695775713e53bc12744"
     },
     {
       "path": "drivers/uke-pen/tests/uke_pen_hand_test.c",
