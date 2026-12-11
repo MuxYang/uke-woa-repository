@@ -485,7 +485,7 @@ void UkeIspUpdateAeAwb(
         if (ev > UKE_ISP_EXPOSURE_LOG2_MAX) ev = UKE_ISP_EXPOSURE_LOG2_MAX;
         divisor = 1000U << (uke_u32)-ev;
         newExp = UkeIspClampU32((milliLinesPerSecond + divisor / 2U) / divisor, expMin, expMax);
-        newGain = gainMin;
+        newGain = UkeIspClampU32(st->GainQ8, gainMin, gainMax);
     } else if ((st->FrameIndex % 3U) == 0U && stats->SampleCount > 0U) {
         uke_i32 targetYi = 118 + st->BrightnessOffset;
         uke_u32 targetY;

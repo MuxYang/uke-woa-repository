@@ -2692,6 +2692,8 @@ static VOID UkeAudioInitMicCodec(_Inout_ PUKE_AUDIO_HW_CTX Ctx)
  * AudioReach Microphone Capture Graph Lifecycle
  * ========================================================================= */
 
+static VOID UkeAudioCloseCaptureGraph(_Inout_ PUKE_AUDIO_HW_CTX Ctx);
+
 static NTSTATUS UkeAudioOpenCaptureGraph(_Inout_ PUKE_AUDIO_HW_CTX Ctx)
 {
     static const struct {
@@ -2773,10 +2775,21 @@ static NTSTATUS UkeAudioOpenCaptureGraph(_Inout_ PUKE_AUDIO_HW_CTX Ctx)
         st = UkeAudioSendArCmd(Ctx, pkt, len, &ans);
         if (!NT_SUCCESS(st)) {
             Ctx->CapGraphStatus[i] = (UINT32)st;
+            Ctx->CapGraphOpen = TRUE;
+            UkeAudioCloseCaptureGraph(Ctx);
+            return st;
         } else if (ans.Opcode != UKE_AR_OP_BASIC_RESULT || ans.ResultOpcode != transitions[i].Opcode) {
             Ctx->CapGraphStatus[i] = (UINT32)STATUS_DATA_ERROR;
+            Ctx->CapGraphOpen = TRUE;
+            UkeAudioCloseCaptureGraph(Ctx);
+            return STATUS_DATA_ERROR;
         } else {
             Ctx->CapGraphStatus[i] = ans.Status;
+            if (ans.Status != 0U) {
+                Ctx->CapGraphOpen = TRUE;
+                UkeAudioCloseCaptureGraph(Ctx);
+                return STATUS_IO_DEVICE_ERROR;
+            }
         }
     }
 
@@ -2848,31 +2861,39 @@ static VOID UkeAudioCloseCaptureGraph(_Inout_ PUKE_AUDIO_HW_CTX Ctx)
     if (!Ctx->CapGraphOpen) {
         return;
     }
-    len = UkeArGraphCmd(pkt, sizeof(pkt), UKE_AUDIO_GPR_PORT_CAP, ++Ctx->NextGprToken,
-                        UKE_AR_OP_GRAPH_STOP, UKE_AR_SG_MIC_STREAM);
-    (void)UkeAudioSendArCmd(Ctx, pkt, len, &ans);
-    len = UkeArGraphCmd(pkt, sizeof(pkt), UKE_AUDIO_GPR_PORT_CAP, ++Ctx->NextGprToken,
-                        UKE_AR_OP_GRAPH_STOP, UKE_AR_SG_MIC_DEVICE);
-    (void)UkeAudioSendArCmd(Ctx, pkt, len, &ans);
+    {
+        NTSTATUS cst;
+        len = UkeArGraphCmd(pkt, sizeof(pkt), UKE_AUDIO_GPR_PORT_CAP, ++Ctx->NextGprToken,
+                            UKE_AR_OP_GRAPH_STOP, UKE_AR_SG_MIC_STREAM);
+        cst = UkeAudioSendArCmd(Ctx, pkt, len, &ans);
+        if (!NT_SUCCESS(cst)) { Ctx->GraphCloseFailed = TRUE; }
+        len = UkeArGraphCmd(pkt, sizeof(pkt), UKE_AUDIO_GPR_PORT_CAP, ++Ctx->NextGprToken,
+                            UKE_AR_OP_GRAPH_STOP, UKE_AR_SG_MIC_DEVICE);
+        cst = UkeAudioSendArCmd(Ctx, pkt, len, &ans);
+        if (!NT_SUCCESS(cst)) { Ctx->GraphCloseFailed = TRUE; }
 
-    /* .53 P3: full audit after GRAPH_STOP and before GRAPH_CLOSE/unmap.
-     * Cancel any pending P2 first so the two snapshots cannot overlap. */
-    if (InterlockedExchange(&Ctx->MicSnapP2Done, 1) == 0) {
-        KeSetEvent(&Ctx->MicSnapWakeEvent, IO_NO_INCREMENT, FALSE);
-    }
-    UkeAudioFlushMicSnapshot(Ctx, UKE_AUDIO_SNAP_PHASE_P3);
+        /* .53 P3: full audit after GRAPH_STOP and before GRAPH_CLOSE/unmap.
+         * Cancel any pending P2 first so the two snapshots cannot overlap. */
+        if (InterlockedExchange(&Ctx->MicSnapP2Done, 1) == 0) {
+            KeSetEvent(&Ctx->MicSnapWakeEvent, IO_NO_INCREMENT, FALSE);
+        }
+        UkeAudioFlushMicSnapshot(Ctx, UKE_AUDIO_SNAP_PHASE_P3);
 
-    len = UkeArGraphCmd(pkt, sizeof(pkt), UKE_AUDIO_GPR_PORT_CAP, ++Ctx->NextGprToken,
-                        UKE_AR_OP_GRAPH_CLOSE, UKE_AR_SG_MIC_STREAM);
-    (void)UkeAudioSendArCmd(Ctx, pkt, len, &ans);
-    len = UkeArGraphCmd(pkt, sizeof(pkt), UKE_AUDIO_GPR_PORT_CAP, ++Ctx->NextGprToken,
-                        UKE_AR_OP_GRAPH_CLOSE, UKE_AR_SG_MIC_DEVICE);
-    (void)UkeAudioSendArCmd(Ctx, pkt, len, &ans);
+        len = UkeArGraphCmd(pkt, sizeof(pkt), UKE_AUDIO_GPR_PORT_CAP, ++Ctx->NextGprToken,
+                            UKE_AR_OP_GRAPH_CLOSE, UKE_AR_SG_MIC_STREAM);
+        cst = UkeAudioSendArCmd(Ctx, pkt, len, &ans);
+        if (!NT_SUCCESS(cst)) { Ctx->GraphCloseFailed = TRUE; }
+        len = UkeArGraphCmd(pkt, sizeof(pkt), UKE_AUDIO_GPR_PORT_CAP, ++Ctx->NextGprToken,
+                            UKE_AR_OP_GRAPH_CLOSE, UKE_AR_SG_MIC_DEVICE);
+        cst = UkeAudioSendArCmd(Ctx, pkt, len, &ans);
+        if (!NT_SUCCESS(cst)) { Ctx->GraphCloseFailed = TRUE; }
 
-    if (Ctx->CapMemHandle != 0U) {
-        len = UkeArMemUnmap(pkt, sizeof(pkt), UKE_AUDIO_GPR_PORT_CAP, ++Ctx->NextGprToken, Ctx->CapMemHandle);
-        (void)UkeAudioSendArCmd(Ctx, pkt, len, &ans);
-        Ctx->CapMemHandle = 0U;
+        if (Ctx->CapMemHandle != 0U) {
+            len = UkeArMemUnmap(pkt, sizeof(pkt), UKE_AUDIO_GPR_PORT_CAP, ++Ctx->NextGprToken, Ctx->CapMemHandle);
+            cst = UkeAudioSendArCmd(Ctx, pkt, len, &ans);
+            if (!NT_SUCCESS(cst)) { Ctx->GraphCloseFailed = TRUE; }
+            Ctx->CapMemHandle = 0U;
+        }
     }
     Ctx->CapGraphOpen = FALSE;
     Ctx->CapInFlight  = 0U;
@@ -3254,12 +3275,13 @@ static VOID UkeAudioWorkerThread(_In_ PVOID StartContext)
 
         if (wantCap && !wasCapturing) {
             NTSTATUS ost = UkeAudioOpenCaptureGraph(ctx);
-            if (!NT_SUCCESS(ost)) {
+            if (NT_SUCCESS(ost) && ctx->CapGraphOpen) {
+                capSubmitChunk = 0U;
+                wasCapturing = TRUE;
+            } else {
                 ctx->LastError = (UINT32)ost;
             }
-            capSubmitChunk = 0U;
             UkeAudioHwFlushTelemetry(ctx);
-            wasCapturing = TRUE;
         } else if (!wantCap && wasCapturing) {
             UkeAudioCloseCaptureGraph(ctx);
             UkeAudioHwFlushTelemetry(ctx);
@@ -3459,29 +3481,21 @@ VOID UkeAudioHwSetPowerState(_Inout_ PUKE_AUDIO_HW_CTX Ctx, _In_ BOOLEAN PowerOn
 
 VOID UkeAudioHwCleanup(_Inout_ PUKE_AUDIO_HW_CTX Ctx)
 {
-    LARGE_INTEGER waitTo;
-
     if (Ctx == NULL) {
         return;
     }
     InterlockedExchange(&Ctx->Stopping, 1);
     KeSetEvent(&Ctx->WorkerWakeEvent, IO_NO_INCREMENT, FALSE);
     if (Ctx->WorkerThread != NULL) {
-        waitTo.QuadPart = -100000000LL; /* 10 s bounded wait */
-        if (KeWaitForSingleObject(Ctx->WorkerThread, Executive, KernelMode, FALSE, &waitTo) == STATUS_SUCCESS) {
-            ObDereferenceObject(Ctx->WorkerThread);
-        } else {
-            Ctx->GraphCloseFailed = TRUE;
-        }
+        (void)KeWaitForSingleObject(Ctx->WorkerThread, Executive, KernelMode, FALSE, NULL);
+        ObDereferenceObject(Ctx->WorkerThread);
         Ctx->WorkerThread = NULL;
     }
     InterlockedExchange(&Ctx->MicSnapStopping, 1);
     KeSetEvent(&Ctx->MicSnapWakeEvent, IO_NO_INCREMENT, FALSE);
     if (Ctx->MicSnapThread != NULL) {
-        waitTo.QuadPart = -50000000LL;
-        if (KeWaitForSingleObject(Ctx->MicSnapThread, Executive, KernelMode, FALSE, &waitTo) == STATUS_SUCCESS) {
-            ObDereferenceObject(Ctx->MicSnapThread);
-        }
+        (void)KeWaitForSingleObject(Ctx->MicSnapThread, Executive, KernelMode, FALSE, NULL);
+        ObDereferenceObject(Ctx->MicSnapThread);
         Ctx->MicSnapThread = NULL;
     }
     UkeAudioCloseAdspTarget(Ctx);

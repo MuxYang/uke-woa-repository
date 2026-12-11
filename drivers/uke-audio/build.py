@@ -21,7 +21,7 @@ WDK_X64 = WDK_ROOT / "microsoft.windows.wdk.x64/c"
 if not WDK_ROOT.is_dir():
     raise SystemExit("UKE_WDK_ROOT must point to the extracted WDK toolchain root")
 VERSION = "10.0.26100.0"
-PKG_VERSION = "1.0.0.65"
+PKG_VERSION = "1.0.0.67"
 
 OUT = ROOT / "out"
 OUT_X64 = OUT / "x64"

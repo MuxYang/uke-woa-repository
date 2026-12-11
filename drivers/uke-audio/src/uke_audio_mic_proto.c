@@ -20,7 +20,7 @@ UINT32 UkeAudioSelectMicMap(UINT32 requestedSel, UKE_AUDIO_MIC_MAP *outMap)
     /* Fail closed: only the two derived maps exist.  The research note's
      * selector 2 would also need an undocumented TX SMIC MUX5 value, so an
      * unknown selector falls back to the default map instead of guessing. */
-    if (effective != UKE_AUDIO_MIC_MAP_SEL_ADC3) {
+    if (effective != UKE_AUDIO_MIC_MAP_SEL_LEGACY && effective != UKE_AUDIO_MIC_MAP_SEL_ADC3) {
         effective = UKE_AUDIO_MIC_MAP_DEFAULT;
     }
     map.Sel = effective;
@@ -44,9 +44,11 @@ UINT32 UkeAudioSelectMicMap(UINT32 requestedSel, UKE_AUDIO_MIC_MAP *outMap)
 
 UINT32 UkeAudioSelectMicBiasFix(UINT32 requestedFix)
 {
-    return (requestedFix == UKE_AUDIO_MIC_BIAS_FIX_VENDOR)
-        ? UKE_AUDIO_MIC_BIAS_FIX_VENDOR
-        : UKE_AUDIO_MIC_BIAS_FIX_DEFAULT;
+    if (requestedFix == UKE_AUDIO_MIC_BIAS_FIX_LEGACY ||
+        requestedFix == UKE_AUDIO_MIC_BIAS_FIX_VENDOR) {
+        return requestedFix;
+    }
+    return UKE_AUDIO_MIC_BIAS_FIX_DEFAULT;
 }
 
 UINT32 UkeAudioSelectMicFrame(UINT32 requestedSel)

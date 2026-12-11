@@ -632,16 +632,26 @@ static BOOL ReceiveQrtr(_In_ HANDLE Adsp, _In_ HANDLE StopEvent,
     if (DeviceIoControl(Adsp, IOCTL_UKE_ADSP_QRTR_RECV, Req, sizeof(*Req), Rsp, sizeof(*Rsp), &bytes, NULL)) {
         return TRUE;
     }
+    DWORD error = GetLastError();
     elapsed = GetTickCount64() - started;
-    if (elapsed < intervalMs) {
+    if (intervalMs != INFINITE && elapsed < intervalMs) {
         (void)WaitForSingleObject(StopEvent, intervalMs - (DWORD)elapsed);
     }
+    SetLastError(error);
     return FALSE;
+}
+
+static BOOL AdspTransportLost(DWORD Error)
+{
+    return Error == ERROR_DEVICE_NOT_CONNECTED || Error == ERROR_NOT_READY ||
+           Error == ERROR_GEN_FAILURE || Error == ERROR_INVALID_HANDLE ||
+           Error == ERROR_IO_DEVICE;
 }
 
 static DWORD WINAPI SscWorkerThread(_In_ LPVOID Param)
 {
     PUKE_DEV_CTX dev = (PUKE_DEV_CTX)Param;
+    HANDLE events[] = {dev->StopEvent, dev->WakeEvent};
     ULONGLONG lastLookupTick = 0ULL;
     UKE_ADSP_QRTR_PACKET_IO *rxReq = (UKE_ADSP_QRTR_PACKET_IO *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*rxReq));
     UKE_ADSP_QRTR_PACKET_IO *rxRsp = (UKE_ADSP_QRTR_PACKET_IO *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*rxRsp));
@@ -653,6 +663,19 @@ static DWORD WINAPI SscWorkerThread(_In_ LPVOID Param)
     }
 
     while (WaitForSingleObject(dev->StopEvent, 0) != WAIT_OBJECT_0) {
+        BOOLEAN wanted = FALSE;
+        for (UINT32 k = 0U; k < UKE_SENSOR_COUNT; ++k) {
+            PUKE_SENSOR_CTX sensor = dev->Sensors[k];
+            if (sensor != NULL && (sensor->Started || sensor->StreamActive)) {
+                wanted = TRUE;
+                break;
+            }
+        }
+        if (!wanted) {
+            lastLookupTick = 0ULL;
+            (void)WaitForMultipleObjects(ARRAYSIZE(events), events, FALSE, INFINITE);
+            continue;
+        }
         if (!dev->SscFound) {
             BOOLEAN found = LookupSscService(dev);
             UpdateSscTelemetry(dev);
@@ -668,7 +691,7 @@ static DWORD WINAPI SscWorkerThread(_In_ LPVOID Param)
             BOOLEAN needLookup = FALSE;
             UINT32 k;
             for (k = 0U; k < UKE_SENSOR_COUNT; ++k) {
-                if (dev->Sensors[k] != NULL && !dev->Sensors[k]->SuidFound) {
+                if (dev->Sensors[k] != NULL && dev->Sensors[k]->Started && !dev->Sensors[k]->SuidFound) {
                     needLookup = TRUE;
                     break;
                 }
@@ -676,7 +699,7 @@ static DWORD WINAPI SscWorkerThread(_In_ LPVOID Param)
             if (needLookup && (lastLookupTick == 0ULL || (nowTick - lastLookupTick) >= 3000ULL)) {
                 uint8_t pb[UKE_SSC_MAX_PB_REQ];
                 for (k = 0U; k < UKE_SENSOR_COUNT; ++k) {
-                    if (dev->Sensors[k] != NULL && !dev->Sensors[k]->SuidFound) {
+                    if (dev->Sensors[k] != NULL && dev->Sensors[k]->Started && !dev->Sensors[k]->SuidFound) {
                         uint32_t pbLen = UkeSscEncodeLookupReq(dev->Sensors[k]->SscDataType, pb, sizeof(pb));
                         if (pbLen > 0U) {
                             (void)SendSscPbRequest(dev, pb, pbLen);
@@ -726,8 +749,8 @@ static DWORD WINAPI SscWorkerThread(_In_ LPVOID Param)
             RtlZeroMemory(rxReq, sizeof(*rxReq));
             rxReq->LocalPort = UKE_SSC_LOCAL_QRTR_PORT;
             rxReq->TimeoutMs = 100U;
-            if (ReceiveQrtr(dev->AdspHandle, dev->StopEvent, rxReq, rxRsp) &&
-                rxRsp->Length >= 7U) {
+            if (ReceiveQrtr(dev->AdspHandle, dev->StopEvent, rxReq, rxRsp)) {
+                if (rxRsp->Length < 7U) continue;
                 UKE_SSC_QMI_RSP qrsp;
                 UKE_SSC_QMI_IND qind;
                 if (UkeSscParseQmiRsp(rxRsp->Data, rxRsp->Length, &qrsp)) {
@@ -737,6 +760,33 @@ static DWORD WINAPI SscWorkerThread(_In_ LPVOID Param)
                 } else if (UkeSscParseQmiInd(rxRsp->Data, rxRsp->Length, &qind)) {
                     HandleSscIndication(dev, &qind);
                 }
+            } else if (AdspTransportLost(GetLastError())) {
+                CloseHandle(dev->AdspHandle);
+                dev->AdspHandle = INVALID_HANDLE_VALUE;
+                dev->SscFound = FALSE;
+                dev->SscClientId = 0U;
+                for (UINT32 k = 0U; k < UKE_SENSOR_COUNT; ++k) {
+                    if (dev->Sensors[k] != NULL) {
+                        dev->Sensors[k]->StreamActive = FALSE;
+                        dev->Sensors[k]->SuidFound = FALSE;
+                    }
+                }
+                lastLookupTick = 0ULL;
+            }
+        }
+    }
+
+    /* Best-effort SSC disable for any active streams while we exclusively own AdspHandle. */
+    if (dev->AdspHandle != INVALID_HANDLE_VALUE && dev->AdspHandle != NULL && dev->SscFound) {
+        for (UINT32 k = 0U; k < UKE_SENSOR_COUNT; ++k) {
+            PUKE_SENSOR_CTX s = dev->Sensors[k];
+            if (s != NULL && s->StreamActive && s->SuidFound) {
+                uint8_t pb[64];
+                uint32_t pbLen = UkeSscEncodeDisableReq(s->Suid, pb, sizeof(pb));
+                if (pbLen > 0U) {
+                    (void)SendSscPbRequest(dev, pb, pbLen);
+                }
+                s->StreamActive = FALSE;
             }
         }
     }
@@ -1075,12 +1125,18 @@ static DWORD WINAPI TftpWorkerThread(_In_ LPVOID Param)
         {
             RtlZeroMemory(rxReq, sizeof(*rxReq));
             rxReq->LocalPort = UKE_TFTP_LOCAL_QRTR_PORT;
-            rxReq->TimeoutMs = 200U;
-            if (ReceiveQrtr(dev->TftpAdspHandle, dev->StopEvent, rxReq, rxRsp) &&
-                rxRsp->Length >= 2U) {
-                UkeTftpHandlePacket(&dev->TftpSrv, rxRsp->LocalPort, rxRsp->RemoteNode,
-                                    rxRsp->RemotePort, rxRsp->Data, rxRsp->Length);
-                UpdateTftpTelemetry(dev);
+            rxReq->TimeoutMs = announced ? INFINITE : 500U;
+            if (ReceiveQrtr(dev->TftpAdspHandle, dev->StopEvent, rxReq, rxRsp)) {
+                if (rxRsp->Length >= 2U) {
+                    UkeTftpHandlePacket(&dev->TftpSrv, rxRsp->LocalPort, rxRsp->RemoteNode,
+                                        rxRsp->RemotePort, rxRsp->Data, rxRsp->Length);
+                    UpdateTftpTelemetry(dev);
+                }
+            } else if (AdspTransportLost(GetLastError())) {
+                UkeTftpCleanup(&dev->TftpSrv);
+                CloseHandle(dev->TftpAdspHandle);
+                dev->TftpAdspHandle = INVALID_HANDLE_VALUE;
+                (void)WaitForSingleObject(dev->StopEvent, 500U);
             }
         }
     }
@@ -1379,7 +1435,13 @@ static int FrpcStatPath(void *UserCtx, const char *Path, UKE_FRPC_STAT *OutStat)
     OutStat->IsDir = ((fad.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0U) ? 1U : 0U;
     OutStat->Mode  = OutStat->IsDir ? 0040755U : 0100644U;
     OutStat->Size  = ((uint64_t)fad.nFileSizeHigh << 32U) | (uint64_t)fad.nFileSizeLow;
-    OutStat->MtimeSec = 1700000000LL;
+    {
+        uint64_t ft100ns = ((uint64_t)fad.ftLastWriteTime.dwHighDateTime << 32U) |
+                           (uint64_t)fad.ftLastWriteTime.dwLowDateTime;
+        const uint64_t epochDiffSec = 11644473600ULL;
+        uint64_t sec = ft100ns / 10000000ULL;
+        OutStat->MtimeSec = (sec > epochDiffSec) ? (int64_t)(sec - epochDiffSec) : 1700000000LL;
+    }
     return 0;
 }
 
@@ -1639,7 +1701,17 @@ static DWORD WINAPI FastRpcWorkerThread(_In_ LPVOID Param)
             io->BufOff[3] = 11552U; io->BufLen[3] = inCap;
 
             if (!FrpcInvokeIoctl(dev->FastRpcAdspHandle, io) || io->DspRetval != 0) {
-                dev->FastRpcLastErr = (io->DspRetval != 0) ? (UINT32)io->DspRetval : GetLastError();
+                DWORD lastError = io->DspRetval != 0 ? ERROR_SUCCESS : GetLastError();
+                dev->FastRpcLastErr = io->DspRetval != 0 ? (UINT32)io->DspRetval : lastError;
+                if (AdspTransportLost(lastError)) {
+                    CloseHandle(dev->FastRpcAdspHandle);
+                    dev->FastRpcAdspHandle = INVALID_HANDLE_VALUE;
+                    dev->FastRpcAttached = 0U;
+                    dev->FastRpcSmmuOk = 0U;
+                    rctx = 0U;
+                    result = 0;
+                    outWireLen = 0U;
+                }
                 UpdateFastRpcTelemetry(dev);
                 if (WaitForSingleObject(dev->StopEvent, 500) == WAIT_OBJECT_0) {
                     break;
@@ -1814,7 +1886,15 @@ static NTSTATUS EvtSensorGetDataInterval(_In_ SENSOROBJECT Sensor, _Out_ PULONG 
 static NTSTATUS EvtSensorSetDataInterval(_In_ SENSOROBJECT Sensor, _In_ ULONG DataRateMs)
 {
     PUKE_SENSOR_CTX s = UkeGetSensorCtx(Sensor);
-    s->IntervalMs = (DataRateMs < 20U) ? 20U : DataRateMs;
+    ULONG clamped = (DataRateMs < 20U) ? 20U : DataRateMs;
+    if (s->IntervalMs != clamped) {
+        s->IntervalMs = clamped;
+        if (s->StreamActive && s->Dev != NULL && s->Dev->WakeEvent != NULL) {
+            /* Force SSC worker to re-send stream request at the new interval. */
+            s->StreamActive = FALSE;
+            SetEvent(s->Dev->WakeEvent);
+        }
+    }
     return STATUS_SUCCESS;
 }
 
@@ -2022,6 +2102,14 @@ static NTSTATUS EvtDeviceD0Entry(
     dev->AdspHandle = INVALID_HANDLE_VALUE;
     dev->TftpAdspHandle = INVALID_HANDLE_VALUE;
     dev->FastRpcAdspHandle = INVALID_HANDLE_VALUE;
+    dev->SscFound = FALSE;
+    dev->SscClientId = 0U;
+    for (UINT32 k = 0U; k < UKE_SENSOR_COUNT; ++k) {
+        if (dev->Sensors[k] != NULL) {
+            dev->Sensors[k]->SuidFound = FALSE;
+            dev->Sensors[k]->StreamActive = FALSE;
+        }
+    }
     dev->FastRpcAttached = 0U;
     dev->FastRpcSmmuOk = 0U;
     dev->FastRpcStage = 0U;
@@ -2054,6 +2142,9 @@ static NTSTATUS EvtDeviceD0Exit(
     PUKE_DEV_CTX dev = UkeGetDevCtx(Device);
     UNREFERENCED_PARAMETER(TargetState);
 
+    /* Never issue synchronous IOCTLs on dev->AdspHandle here while SscWorkerThread
+     * is blocked in ReceiveQrtr on the same synchronous handle (FileObject->Lock deadlock).
+     * SscWorkerThread sends best-effort SSC disable requests as it exits. */
     StopWorkerThreads(dev);
     return STATUS_SUCCESS;
 }

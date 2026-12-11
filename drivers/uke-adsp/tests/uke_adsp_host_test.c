@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "uke_adsp_idle.h"
 #include "uke_adsp_proto.h"
 #include "uke_adsp_fastrpc.h"
 #include "uke_adsp_recovery.h"
@@ -897,6 +898,27 @@ static void TestGlinkProgressAndFatal(void)
 
 int main(void)
 {
+    {
+        unsigned char battery[] = {0x0a, 0x80, 0, 0, 2, 0, 0, 0, 7, 0, 0, 0};
+        const unsigned char ucsi[] = {0x0b, 0x80, 0, 0, 1, 0, 0, 0, 0x13, 0, 0, 0};
+        const unsigned char pan[] = {0x0c, 0x80, 0, 0, 1, 0, 0, 0, 0x16, 0, 1, 0};
+        CHECK(UkeAdspIdleWaitMs(25U, 20000ULL, 1, 0) == 25U, "unproven IPCC retains fallback");
+        CHECK(UkeAdspIdleWaitMs(5U, 20000ULL, 1, 1) == 5U, "active IO retains fast poll");
+        CHECK(UkeAdspIdleWaitMs(25U, 1999ULL, 1, 1) == 25U, "recent doorbell restores fast poll");
+        CHECK(UkeAdspIdleWaitMs(25U, 2000ULL, 0, 1) == 250U, "idle display-on first backoff");
+        CHECK(UkeAdspIdleWaitMs(25U, 2000ULL, 1, 1) == 1000U, "idle screen-off safety net");
+        CHECK(UkeAdspIdleWaitMs(25U, 10000ULL, 0, 1) == 1000U, "sustained quiet safety net");
+        CHECK(UkeAdspPmicUnsolicited(battery, sizeof(battery)) == 32778U, "battery callback route");
+        CHECK(UkeAdspPmicUnsolicited(ucsi, sizeof(ucsi)) == 32779U, "UCSI callback route");
+        CHECK(UkeAdspPmicUnsolicited(pan, sizeof(pan)) == 32780U, "PAN callback route");
+        battery[4] = 1;
+        CHECK(!UkeAdspPmicUnsolicited(battery, sizeof(battery)), "battery reply does not queue work");
+        CHECK(!UkeAdspPmicUnsolicited(pan, 11U), "truncated alert is ignored");
+        CHECK(UkeAdspIsTftpPort(0x1000U) && UkeAdspIsTftpPort(0x1001U) &&
+              UkeAdspIsTftpPort(0x10ffU) && !UkeAdspIsTftpPort(0x1100U),
+              "TFTP listener and transfer ports share one event");
+    }
+
     CHECK(UkeIpccLpassWaitMs(0, 0, 1) == 2U, "IRQ subscription keeps boot cadence");
     CHECK(UkeIpccLpassWaitMs(1, 1, 1) == 5U, "resident FastRPC listener or QRTR/GLINK waiter keeps short cadence");
     CHECK(UkeIpccLpassWaitMs(1, 1, 0) == 5U, "active callers keep cadence when provider goes offline");

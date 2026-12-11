@@ -76,6 +76,7 @@ typedef struct _UKE_FRPC_SERVER {
     uint32_t        LastHandle;
     uint32_t        LastMethod;
     uint32_t        LastResult;
+    uint8_t         ReadChunkBuf[UKE_FRPC_MAX_READ_CHUNK];
 } UKE_FRPC_SERVER;
 
 void UkeFrpcServerInit(UKE_FRPC_SERVER *Srv, const UKE_FRPC_FS_OPS *Ops);

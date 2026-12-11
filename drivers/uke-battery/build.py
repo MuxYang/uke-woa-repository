@@ -10,7 +10,8 @@ import struct
 import subprocess
 
 ROOT = Path(__file__).resolve().parent
-OUT = ROOT / "out" / "1.0.0.9"
+PKG_VERSION = re.search(r"(?im)^DriverVer[ \t]*=[ \t]*[^,\s]+,([\d.]+)", (ROOT / "uke_battery.inf").read_text())[1]
+OUT = ROOT / "out" / PKG_VERSION
 OUT_X64 = OUT / "x64"
 OUT_ARM64 = OUT / "arm64"
 OUT_PKG = OUT / "pkg"

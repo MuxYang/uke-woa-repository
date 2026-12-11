@@ -588,41 +588,61 @@ static void UkeCamHwFreeDmaCb(void *UserCtx, volatile uke_u8 *Va, uke_u32 Bytes)
 static VOID UkeCamPinFreeBuffers(PUKE_CAM_PIN_CTX pinCtx)
 {
     PDMA_ADAPTER adapter = pinCtx->DevExt->DmaAdapter;
+    uke_u8 *nv12[2];
+    volatile uke_u8 *bufVa[2];
+    uke_u64 bufPa[2];
+    uke_u8 *rowScratch;
+    ULONG dmaBytes;
+    BOOLEAN usedContig;
+    BOOLEAN unquiesced;
 
     ExAcquireFastMutex(&pinCtx->FrameLock);
-    if (pinCtx->Nv12Buf[1] != NULL) {
-        ExFreePoolWithTag(pinCtx->Nv12Buf[1], UKE_CAM_POOL_TAG);
-        pinCtx->Nv12Buf[1] = NULL;
-    }
-    if (pinCtx->Nv12Buf[0] != NULL) {
-        ExFreePoolWithTag(pinCtx->Nv12Buf[0], UKE_CAM_POOL_TAG);
-        pinCtx->Nv12Buf[0] = NULL;
-    }
-    for (ULONG i = 0U; i < 2U; ++i) {
-        if (pinCtx->BufVa[i] != NULL) {
-            if (!pinCtx->Session.DmaUnquiesced) {
-                if (pinCtx->UsedContigDma) {
-                    MmFreeContiguousMemorySpecifyCache((PVOID)(ULONG_PTR)pinCtx->BufVa[i],
-                                                       (SIZE_T)pinCtx->DmaBytes, MmNonCached);
-                } else if (adapter != NULL) {
-                    PHYSICAL_ADDRESS logical;
-                    logical.QuadPart = (LONGLONG)pinCtx->BufPa[i];
-                    adapter->DmaOperations->FreeCommonBuffer(adapter, pinCtx->DmaBytes, logical,
-                        (PVOID)pinCtx->BufVa[i], FALSE);
-                }
-            }
-            pinCtx->BufVa[i] = NULL;
-            pinCtx->BufPa[i] = 0ULL;
-        }
-    }
-    if (pinCtx->RowScratch != NULL) {
-        ExFreePoolWithTag(pinCtx->RowScratch, UKE_CAM_POOL_TAG);
-        pinCtx->RowScratch = NULL;
-        pinCtx->RowScratchBytes = 0U;
-    }
+    nv12[0] = pinCtx->Nv12Buf[0];
+    nv12[1] = pinCtx->Nv12Buf[1];
+    pinCtx->Nv12Buf[0] = NULL;
+    pinCtx->Nv12Buf[1] = NULL;
+    bufVa[0] = pinCtx->BufVa[0];
+    bufVa[1] = pinCtx->BufVa[1];
+    bufPa[0] = pinCtx->BufPa[0];
+    bufPa[1] = pinCtx->BufPa[1];
+    pinCtx->BufVa[0] = NULL;
+    pinCtx->BufVa[1] = NULL;
+    pinCtx->BufPa[0] = 0ULL;
+    pinCtx->BufPa[1] = 0ULL;
+    rowScratch = pinCtx->RowScratch;
+    pinCtx->RowScratch = NULL;
+    pinCtx->RowScratchBytes = 0U;
+    dmaBytes = pinCtx->DmaBytes;
+    usedContig = pinCtx->UsedContigDma;
+    unquiesced = (pinCtx->Session.DmaUnquiesced != 0U) ? TRUE : FALSE;
     pinCtx->DmaAllocated = FALSE;
     pinCtx->UsedContigDma = FALSE;
     ExReleaseFastMutex(&pinCtx->FrameLock);
+
+    /* FreeCommonBuffer / MmFreeContiguousMemorySpecifyCache must run at PASSIVE_LEVEL
+     * after releasing FrameLock (FAST_MUTEX raises IRQL to APC_LEVEL). */
+    if (nv12[1] != NULL) {
+        ExFreePoolWithTag(nv12[1], UKE_CAM_POOL_TAG);
+    }
+    if (nv12[0] != NULL) {
+        ExFreePoolWithTag(nv12[0], UKE_CAM_POOL_TAG);
+    }
+    for (ULONG i = 0U; i < 2U; ++i) {
+        if (bufVa[i] != NULL && !unquiesced) {
+            if (usedContig) {
+                MmFreeContiguousMemorySpecifyCache((PVOID)(ULONG_PTR)bufVa[i],
+                                                   (SIZE_T)dmaBytes, MmNonCached);
+            } else if (adapter != NULL) {
+                PHYSICAL_ADDRESS logical;
+                logical.QuadPart = (LONGLONG)bufPa[i];
+                adapter->DmaOperations->FreeCommonBuffer(adapter, dmaBytes, logical,
+                    (PVOID)bufVa[i], FALSE);
+            }
+        }
+    }
+    if (rowScratch != NULL) {
+        ExFreePoolWithTag(rowScratch, UKE_CAM_POOL_TAG);
+    }
 }
 
 static NTSTATUS UkeCamPinAllocBuffers(PUKE_CAM_PIN_CTX pinCtx)
@@ -669,10 +689,6 @@ static NTSTATUS UkeCamPinAllocBuffers(PUKE_CAM_PIN_CTX pinCtx)
             }
             pinCtx->BufVa[i] = (volatile uke_u8 *)buffer;
             pinCtx->BufPa[i] = (uke_u64)logical.QuadPart;
-            if (logical.QuadPart == MmGetPhysicalAddress(buffer).QuadPart) {
-                UkeCamPinFreeBuffers(pinCtx);
-                return STATUS_DEVICE_CONFIGURATION_ERROR;
-            }
             RtlZeroMemory(buffer, pinCtx->DmaBytes);
         }
     }
@@ -1756,6 +1772,8 @@ static NTSTATUS UkeCamDeviceAdd(PKSDEVICE Device)
     return STATUS_SUCCESS;
 }
 
+static VOID UkeCamDeviceStop(PKSDEVICE Device, PIRP Irp);
+
 static NTSTATUS UkeCamDeviceStart(
     PKSDEVICE Device,
     PIRP Irp,
@@ -1937,6 +1955,11 @@ static NTSTATUS UkeCamDeviceStart(
         devExt->GccCamPageBase != NULL && devExt->CamCcBase != NULL && devExt->TlmmBase != NULL &&
         devExt->Csiphy4Base != NULL && devExt->IfeLite0Base != NULL) {
         devExt->FrontReady = UkeCamHwResolveFrontCmdDb(&devExt->HwCtx) == UKE_CAM_HW_OK;
+    }
+    if (devExt->DmaAdapter == NULL && devExt->SmmuBase == NULL) {
+        UkeCamWriteDiag(devExt);
+        UkeCamDeviceStop(Device, Irp);
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
     UkeCamWriteDiag(devExt);
     return STATUS_SUCCESS;

@@ -1606,9 +1606,12 @@ static void TestStage2IspAndAeAwb(void)
     st.ManualWbKelvin = 6500U;
     st.AeAuto = 0U;
     st.ManualExpEv = -5;
-    UkeIspUpdateAeAwb(&st, &stats, &newExp, &newGain, &aeChanged);
-    CHECK_EQ(newExp, 2997U); /* 1/32 s at the Mode 2 line rate */
-    CHECK_EQ(newGain, UKE_ISP_REAR_GAIN_MIN);
+    {
+        uke_u32 prevGain = st.GainQ8;
+        UkeIspUpdateAeAwb(&st, &stats, &newExp, &newGain, &aeChanged);
+        CHECK_EQ(newExp, 2997U); /* 1/32 s at the Mode 2 line rate */
+        CHECK_EQ(newGain, prevGain);
+    }
     CHECK(st.RGainQ8 > st.BGainQ8);
     st.ManualExpEv = -7;
     UkeIspUpdateAeAwb(&st, &stats, &newExp, &newGain, &aeChanged);
@@ -1620,9 +1623,12 @@ static void TestStage2IspAndAeAwb(void)
     UkeIspStateInit(&st, 1U);
     st.AeAuto = 0U;
     st.ManualExpEv = -5;
-    UkeIspUpdateAeAwb(&st, &stats, &newExp, &newGain, &aeChanged);
-    CHECK_EQ(newExp, 2446U); /* 1/32 s at the Mode 0 line rate */
-    CHECK_EQ(newGain, UKE_ISP_FRONT_GAIN_MIN);
+    {
+        uke_u32 prevGain = st.GainQ8;
+        UkeIspUpdateAeAwb(&st, &stats, &newExp, &newGain, &aeChanged);
+        CHECK_EQ(newExp, 2446U); /* 1/32 s at the Mode 0 line rate */
+        CHECK_EQ(newGain, prevGain);
+    }
     st.ManualExpEv = -7;
     UkeIspUpdateAeAwb(&st, &stats, &newExp, &newGain, &aeChanged);
     CHECK_EQ(newExp, 611U);
