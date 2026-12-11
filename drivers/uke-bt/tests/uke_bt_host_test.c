@@ -524,6 +524,53 @@ static int TestH4ResetFrame(void)
     return 2;
 }
 
+typedef struct {
+    uke_bt_s32 Results[2];
+    unsigned int Starts;
+    unsigned int Resets;
+    int Powered;
+} RESUME_FAKE;
+
+static uke_bt_s32 TryResume(void *context)
+{
+    RESUME_FAKE *fake = (RESUME_FAKE*)context;
+    fake->Powered = 1; /* A failed attempt can leave the radio powered. */
+    return fake->Results[fake->Starts++];
+}
+
+static void ResetForResume(void *context)
+{
+    RESUME_FAKE *fake = (RESUME_FAKE*)context;
+    ++fake->Resets;
+    fake->Powered = 0;
+}
+
+static int TestD0Recovery(void)
+{
+    RESUME_FAKE recover = {{-1, 0}, 0U, 0U, 1};
+    RESUME_FAKE fail = {{-1, -2}, 0U, 0U, 0};
+    RESUME_FAKE first = {{0, -1}, 0U, 0U, 0};
+    UKE_BT_IBS_STATE ibs = {UkeBtIbsHostAsleep, 0};
+
+    ResetForResume(&recover); /* D0Exit */
+    assert(recover.Powered == 0 && recover.Resets == 1U);
+    assert(UkeBtStartRadio(&recover, TryResume, ResetForResume) == 0);
+    assert(recover.Starts == 2U && recover.Resets == 2U && recover.Powered == 1);
+    assert(UkeBtStartRadio(&fail, TryResume, ResetForResume) == -2);
+    assert(fail.Starts == 2U && fail.Resets == 2U && fail.Powered == 0);
+    assert(UkeBtStartRadio(&first, TryResume, ResetForResume) == 0);
+    assert(first.Starts == 1U && first.Resets == 0U);
+    assert(UkeBtRxWatchdogDelay(&ibs, 1, 0) == 1500U);
+    assert(UkeBtRxWatchdogDelay(&ibs, 0, 0) == 500U);
+    assert(UkeBtRxWatchdogDelay(&ibs, 1, 1) == 500U);
+    ibs.HostTx = UkeBtIbsHostWaking;
+    assert(UkeBtRxWatchdogDelay(&ibs, 1, 0) == 500U);
+    ibs.HostTx = UkeBtIbsHostAsleep;
+    ibs.PeerTxAwake = 1;
+    assert(UkeBtRxWatchdogDelay(&ibs, 1, 0) == 500U);
+    return 12;
+}
+
 int main(void)
 {
     UKE_BT_H4_PARSER parser;
@@ -664,6 +711,7 @@ int main(void)
     asserts += TestGeniRxRecovery();
     asserts += TestIbsDirections();
     asserts += TestH4ResetFrame();
+    asserts += TestD0Recovery();
     printf("UKE_BT_HOST_TEST=PASS (%d assertions passed)\n", asserts);
     return 0;
 }

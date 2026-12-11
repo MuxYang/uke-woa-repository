@@ -2114,7 +2114,7 @@ static void MockFwProcessTxRings(MOCK_FW_LOOPBACK *fw)
                       "WMI_START_SCAN TLV[0] 172 B active broadcast 29 channels");
                 CHECK(ReadLe32(body, 172U) == UKE_WMITLV_SET_HDR(0x0010U, numCh * 4U) &&
                       ReadLe32(body, 176U) == 2412U &&
-                      ReadLe32(body, 176U + (28U * 4U)) == 5825U,
+                      ReadLe32(body, 176U + ((numCh - 1U) * 4U)) == 5825U,
                       "WMI_START_SCAN TLV[1] 2412..5825 MHz channel array");
                 CHECK(bodyLen == (afterCh + 28U) &&
                       ReadLe32(body, afterCh + 0U)  == 0x00130000U &&

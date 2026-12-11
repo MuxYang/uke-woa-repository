@@ -668,7 +668,6 @@ UINT32 UkeCePollRx(
     pipe = &ce->Pipes[ceId];
     st   = &pipe->StatusRing;
 
-    UkeCeBarrierLd();
     hwHp = *st->WbPtrVa;
     if (hwHp == st->SwTpDwords) {
         /* Fallback MMIO HP check in case writeback lagged */
@@ -677,6 +676,9 @@ UINT32 UkeCePollRx(
             return UKE_CE_ERR_EMPTY;
         }
     }
+    /* Acquire load barrier AFTER observing updated hwHp so ARM64 cannot speculatively
+     * read descriptor words or RX payload before DMA/writeback visibility. */
+    UkeCeBarrierLd();
 
     desc   = st->RingVa + st->SwTpDwords;
     dw0    = desc[0];

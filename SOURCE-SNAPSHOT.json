@@ -536,28 +536,28 @@
     },
     {
       "path": "drivers/uke-bt/src/uke_bt.c",
-      "size": 96413,
-      "sha256": "65a23a546c3bf4167102511728ef1b20a9bbd6aa965f339db5e43e8039888cdd"
+      "size": 97768,
+      "sha256": "91b141e2068ae26b05d87c31fc595c9d6006b03c529e037cd548af243fad4a48"
     },
     {
       "path": "drivers/uke-bt/src/uke_bt_proto.c",
-      "size": 19245,
-      "sha256": "720358b34e98fd5b721f15bed472021d38d2adc6daa43f2df7562f7d008ed16b"
+      "size": 19808,
+      "sha256": "08f8279f829f3b378eb3bece76353663d8abaa18d7282488be68df2437d17c86"
     },
     {
       "path": "drivers/uke-bt/src/uke_bt_proto.h",
-      "size": 7857,
-      "sha256": "835b0d95652f6679568bbe686aeb5c0ea54c6580dbf40dcefd327295b1cd0ad6"
+      "size": 8286,
+      "sha256": "9fefc809cfbf24a6af116bdcf0c5b98dc38a59d5e24be7d20036fb21534011cb"
     },
     {
       "path": "drivers/uke-bt/tests/uke_bt_host_test.c",
-      "size": 27404,
-      "sha256": "d1f65a9993b6ff5920be8559fe5a2bc71b9fe5807a8a8ced15a853aa87d4e928"
+      "size": 29047,
+      "sha256": "99f2588ee6c0fb0ed55b3f390cc0f45da1932a973efa33a048fa03f8dac03282"
     },
     {
       "path": "drivers/uke-bt/uke_bt.inf",
       "size": 1274,
-      "sha256": "625f042a9a8cc42e9de7f9d83748b216eb3e041a827cd1ab1bfd00d25d16e2d0"
+      "sha256": "e876963cc266c46b11d897a7d61be9daa67e7aab80f77488e89be551cc3972f8"
     },
     {
       "path": "drivers/uke-camera/README.md",
@@ -1801,13 +1801,13 @@
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss.c",
-      "size": 218320,
-      "sha256": "68fc3073d3ee18f7960f62792f699c25454102690ce49e28fc231d119354f66b"
+      "size": 208081,
+      "sha256": "4df9425cb3165af71eccf0579d704391cfd9842de2a1c48af7183c9f998c19da"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_ce.c",
-      "size": 25647,
-      "sha256": "1a8072719e40045015398411dd06069385c58a70728655983f13bd9fa2c7c5cf"
+      "size": 25813,
+      "sha256": "095a246e0b64907ef927d8d95b2d5d14dc574215a6e3d27d5d34e89b7af27a08"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_ce.h",
@@ -1816,23 +1816,23 @@
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_dp.c",
-      "size": 95258,
-      "sha256": "9c3f0d58cade79dd49391526fe1dcd7129ee06e24564c206df6e7e70b3343d4c"
+      "size": 95748,
+      "sha256": "e6783e5b4cc5a4031251590d68004680faa0ebf272ebc6d7d9365790d086d215"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_dp.h",
-      "size": 34014,
-      "sha256": "8effa62f1a8f1d776f068b6ba6e4aef9047071036db83f7789e8ee2ebea8fefa"
+      "size": 34265,
+      "sha256": "fdefd9d213be06e4aed8841e33fb36e8b75f763d79915b5ba7c261974c9a69b7"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_glink.c",
-      "size": 28281,
-      "sha256": "3d4726c546ee93c7dac3f3f533924047d6615f3be39adc54a40430be3298fa80"
+      "size": 28781,
+      "sha256": "52fb1c54de8075db62e9e83a33c9a98af0768856f1637e1f690ef9e00a01b20f"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_host_test.c",
-      "size": 348204,
-      "sha256": "981b7aab4422e8596b44cd2bf726429adb9277d29dc94ec48fdb90ae1005eb8c"
+      "size": 348213,
+      "sha256": "fd68b470389e2da3e022269d593c91c888f4af8d3a65a1106bbd292a244d020b"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_hw.c",
@@ -1871,8 +1871,8 @@
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_power.c",
-      "size": 37827,
-      "sha256": "2081310f40232080cbc89ffcab7e51daead9347895f327675e20cb0798ae3bef"
+      "size": 37955,
+      "sha256": "6f5a3541a0b134a69be682a375497fc479f2220607fa33d8d989f3b6d92394fb"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_power.h",
@@ -1931,13 +1931,13 @@
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_wmi.c",
-      "size": 172565,
-      "sha256": "5a5d51049fad28fbf132a974bad200c4ace5ed325af2f804c04a2f8181bdcf3c"
+      "size": 173107,
+      "sha256": "7724cd2c9bb0ad4b0f9331bdf70f6ce51646a4fd3580a58c776773f9cf1d361a"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_wmi.h",
-      "size": 42558,
-      "sha256": "e843120da652a79f228612ed0ef58d55a15aaa90ae47acca917539bf411c1c64"
+      "size": 42577,
+      "sha256": "47ab363fed9fccb60ed7dd2192e473c4876d4fc4c913cedab1fdf731d34286e1"
     },
     {
       "path": "gpl/uke-touch-thp/COPYING.GPL-3.0",

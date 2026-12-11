@@ -475,7 +475,7 @@ static NTSTATUS UkeWpssOpenDiagKey(_Out_ WDFKEY *OutDiagKey)
         paramsKey,
         &uDiag,
         KEY_SET_VALUE | KEY_READ,
-        REG_OPTION_NON_VOLATILE,
+        REG_OPTION_VOLATILE,
         NULL,
         WDF_NO_OBJECT_ATTRIBUTES,
         &diagKey
@@ -1420,7 +1420,7 @@ static VOID UkeWpssFreeF2bMappingsAndDmaEx(_Inout_ PUKE_WPSS_CTX Ctx, _In_ BOOLE
                                       Ctx->SmmuPtPoolPa, (uke_u64)Ctx->SmmuPtPoolBytes,
                                       nowMs, UKE_DMA_Q_REASON_STOP_TIMEOUT, 1U);
         } else {
-            MmFreeContiguousMemorySpecifyCache(Ctx->SmmuPtPoolVa, Ctx->SmmuPtPoolBytes, MmCached);
+            MmFreeContiguousMemorySpecifyCache(Ctx->SmmuPtPoolVa, Ctx->SmmuPtPoolBytes, MmNonCached);
         }
         Ctx->SmmuPtPoolVa = NULL;
         Ctx->SmmuPtPoolPa = 0ULL;
@@ -2362,7 +2362,7 @@ static VOID UkeWpssExecuteF2bSmmuInitLocked(
         if (Ctx->SmmuPtPoolVa == NULL) {
             Ctx->SmmuPtPoolVa = (PUCHAR)UkeAllocContigSpecify(
                 UKE_SMMU_PT_POOL_DEFAULT_BYTES,
-                MmCached,
+                MmNonCached,
                 TRUE,
                 &Ctx->SmmuPtPoolPa
             );
@@ -3478,14 +3478,13 @@ static VOID UkeWpssExecuteF2bShutdownPreLocked(
         }
     }
 
-    /* 3. Snapshot final SMMU FSR and tear down ONLY our SMR/S2CR/CB */
+    /* 3. Snapshot final SMMU FSR before PAS_SHUTDOWN; defer SMMU teardown until after
+     * PAS_SHUTDOWN + UkePowerWpssOff so a live WPSS cannot DMA-fault on torn-down SMR/CB. */
     if (Ctx->SmmuState.Initialized != 0U) {
         RtlZeroMemory(&fault, sizeof(fault));
         if (UkeSmmuReadFsr(&Ctx->SmmuState, &fault) == UKE_SMMU_OK) {
             Report->SmmuFinalFsr = fault.Fsr;
         }
-        UkeSmmuTeardown(&Ctx->SmmuState);
-        Report->SmmuTornDown = 1U;
     }
 }
 
@@ -3506,6 +3505,17 @@ static VOID UkeWpssExecuteF2bShutdownPostLocked(
     if (Ctx->PowerActive) {
         Report->PowerOffError = UkePowerWpssOff(&Ctx->PowerCtx);
         Ctx->PowerActive = FALSE;
+    }
+
+    /* 5b. Tear down ONLY our SMR/S2CR/CB now that WPSS is shut down and powered off. */
+    if (Ctx->SmmuState.Initialized != 0U) {
+        UKE_SMMU_FAULT_INFO postFault;
+        RtlZeroMemory(&postFault, sizeof(postFault));
+        if (UkeSmmuReadFsr(&Ctx->SmmuState, &postFault) == UKE_SMMU_OK && postFault.Fsr != 0U) {
+            Report->SmmuFinalFsr = postFault.Fsr;
+        }
+        UkeSmmuTeardown(&Ctx->SmmuState);
+        Report->SmmuTornDown = 1U;
     }
 
     /* 6. Disable F2b IPCC ISR mode & unmap persistent F2b MMIO/DMA allocations.
@@ -4179,7 +4189,7 @@ static NTSTATUS UkeWpssEvtD0Exit(
     /* S6: Quiesce WDI command work item, stop poll thread, and shut down WPSS stack on D3/S0ix. */
     wifiSt = UkeWifiOnReleaseHardware(Device);
     UKE_TRACE_POWER(g_UkeWpssTrace, "D0Exit", (ULONG)TargetState, wifiSt);
-    return STATUS_SUCCESS;
+    return NT_SUCCESS(wifiSt) ? STATUS_SUCCESS : wifiSt;
 }
 
 /* =========================================================================
@@ -5069,8 +5079,6 @@ NTSTATUS UkeWpssWifiTransmitEthFrame(
     UINT8 cacheSetNum = 0U;
     UINT8 searchType = UKE_DP_TX_SEARCH_NORMAL;
 
-    UNREFERENCED_PARAMETER(Tid);
-
     if (OutTxCookie != NULL) {
         *OutTxCookie = 0U;
     }
@@ -5100,7 +5108,7 @@ NTSTATUS UkeWpssWifiTransmitEthFrame(
         cacheSetNum = (UINT8)(peer.AstHash & 0x0FU);
     }
 
-    dpRc = UkeDpTransmitEthFrame(
+    dpRc = UkeDpTransmitEthFrameEx(
         ctx->DpState,
         VdevId,
         EthFrame,
@@ -5109,6 +5117,7 @@ NTSTATUS UkeWpssWifiTransmitEthFrame(
         searchType,
         astIdx,
         cacheSetNum,
+        Tid,
         OutTxCookie
     );
     KeReleaseSpinLock(&ctx->DpTxLock, oldIrql);
@@ -5145,45 +5154,6 @@ BOOLEAN UkeWpssWifiIsWdogFired(_In_ WDFDEVICE Device)
     return (InterlockedCompareExchange(&ctx->WdogIrqCount, 0L, 0L) != 0L) ? TRUE : FALSE;
 }
 
-static ULONG UkeAppendStr(char *Dst, ULONG Pos, ULONG Cap, const char *Src)
-{
-    while (Src != NULL && *Src != '\0' && (Pos + 1U) < Cap) {
-        Dst[Pos++] = *Src++;
-    }
-    Dst[Pos] = '\0';
-    return Pos;
-}
-
-static ULONG UkeAppendHex32(char *Dst, ULONG Pos, ULONG Cap, UINT32 Val)
-{
-    static const char kHex[16] = { '0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F' };
-    UINT32 shift;
-    UINT32 started = 0U;
-    for (shift = 28U; ; shift -= 4U) {
-        UINT32 nib = (Val >> shift) & 0xFU;
-        if (nib != 0U || started != 0U || shift == 0U) {
-            started = 1U;
-            if ((Pos + 1U) < Cap) {
-                Dst[Pos++] = kHex[nib];
-            }
-        }
-        if (shift == 0U) {
-            break;
-        }
-    }
-    Dst[Pos] = '\0';
-    return Pos;
-}
-
-static ULONG UkeAppendKvHex(char *Dst, ULONG Pos, ULONG Cap, const char *Key, UINT32 Val)
-{
-    Pos = UkeAppendStr(Dst, Pos, Cap, " ");
-    Pos = UkeAppendStr(Dst, Pos, Cap, Key);
-    Pos = UkeAppendStr(Dst, Pos, Cap, "=0x");
-    Pos = UkeAppendHex32(Dst, Pos, Cap, Val);
-    return Pos;
-}
-
 NTSTATUS UkeWpssWifiDumpDiagLog(
     _In_ WDFDEVICE Device,
     _In_ PCSTR Tag,
@@ -5199,260 +5169,67 @@ NTSTATUS UkeWpssWifiDumpDiagLog(
 )
 {
     PUKE_WPSS_CTX ctx = UkeWpssGetCtx(Device);
-    char *lineBuf;
-    char *crashBuf;
-    ULONG pos = 0U;
     UINT32 wdogCnt;
-    UINT32 crashLen = 0U;
-    UKE_SMMU_FAULT_INFO fault;
     UKE_DP_RING_DIAG rdiag;
-    UINT32 peerMap = 0U, peerUnmap = 0U, rxDeliv = 0U, rxDrop = 0U;
-    UINT32 txSub = 0U, txComp = 0U, txCompErr = 0U;
-    UINT32 txTqmOk = 0U, txFwOk = 0U, txFwDrp = 0U, txFwMec = 0U;
-    UINT32 lRxRing = 0U, lRxMode = 0U, lRxDrop = 0U, lRxEth = 0U;
-    UINT32 lRxW0 = 0U, lRxW1 = 0U, lRxW2 = 0U, lRxW7 = 0U;
-    UINT32 lTxEth = 0U, lTxSrch = 0U, lTxAst = 0U, lTxEnc = 0U;
-    UINT32 lTxW3 = 0U, lTxW4 = 0U, lTxW5 = 0U, lTxW6 = 0U;
-    UINT32 lTxC2 = 0U, lTxCSrc = 0U, lTxCRsn = 0U, lTxCPeer = 0U;
-    UINT32 firstTxLen = 0U;
-    UINT8  firstTxBytes[32];
-    UINT32 firstRxLen = 0U, firstRxMeta = 0U;
-    UINT8  firstRxBytes[48];
-    UINT32 wmiCredits = 0U, wmiTxCmds = 0U, wmiRxEvts = 0U, lastWmiEvt = 0U;
-    UINT32 keyCmp = 0U, keySt = 0U, keyFlg = 0U, pmW0 = 0U, pmW3 = 0U, pDelCnt = 0U;
-    UNICODE_STRING uPath;
-    OBJECT_ATTRIBUTES oa;
-    IO_STATUS_BLOCK iosb;
-    HANDLE hFile = NULL;
-    NTSTATUS st;
+    UINT32 peerMap = 0U, rxDeliv = 0U, rxDrop = 0U;
+    UINT32 txSub = 0U, txComp = 0U;
     NTSTATUS lockStatus;
+
+    UNREFERENCED_PARAMETER(Tag);
+    UNREFERENCED_PARAMETER(Param1);
+    UNREFERENCED_PARAMETER(Param2);
+    UNREFERENCED_PARAMETER(CmdHist);
+    UNREFERENCED_PARAMETER(CmdHistCount);
 
     if (ctx == NULL || KeGetCurrentIrql() != PASSIVE_LEVEL) {
         return STATUS_INVALID_DEVICE_STATE;
     }
 
-    lineBuf  = (char *)ExAllocatePool2(POOL_FLAG_NON_PAGED, 1536U, UKE_WPSS_POOL_TAG);
-    crashBuf = (char *)ExAllocatePool2(POOL_FLAG_NON_PAGED, 256U, UKE_WPSS_POOL_TAG);
-    if (lineBuf == NULL || crashBuf == NULL) {
-        if (lineBuf != NULL)  { ExFreePoolWithTag(lineBuf, UKE_WPSS_POOL_TAG); }
-        if (crashBuf != NULL) { ExFreePoolWithTag(crashBuf, UKE_WPSS_POOL_TAG); }
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-    RtlZeroMemory(lineBuf, 1536U);
-    RtlZeroMemory(crashBuf, 256U);
-    RtlZeroMemory(firstTxBytes, sizeof(firstTxBytes));
-    RtlZeroMemory(firstRxBytes, sizeof(firstRxBytes));
-    RtlZeroMemory(&fault, sizeof(fault));
     RtlZeroMemory(&rdiag, sizeof(rdiag));
-
     wdogCnt = (UINT32)InterlockedCompareExchange(&ctx->WdogIrqCount, 0L, 0L);
 
     lockStatus = UkeWpssAcquireLockChecked(ctx, UKE_WPSS_LOCK_TIMEOUT_MS);
     if (lockStatus != STATUS_SUCCESS) {
-        /* Diagnostics must never turn a stuck control lock into a hung caller:
-         * drop this dump and report the timeout lock-free. The caller resets
-         * its WdogDumped latch so a later watchdog can retry the capture. */
-        ExFreePoolWithTag(lineBuf, UKE_WPSS_POOL_TAG);
-        ExFreePoolWithTag(crashBuf, UKE_WPSS_POOL_TAG);
-        UkeWpssWifiWriteDiag(L"WifiDiagLockTo", 1U);
-        UkeWpssWifiWriteDiag(L"DiagStep", UKE_WPSS_DIAG_STEP_DIAG_LOCK_TIMEOUT);
+        const UKE_WPSS_DIAG_DWORD toEntries[] = {
+            { L"WifiDiagLockTo", 1U },
+            { L"DiagStep", UKE_WPSS_DIAG_STEP_DIAG_LOCK_TIMEOUT }
+        };
+        UkeWpssWriteDiagDwords(toEntries, ARRAYSIZE(toEntries));
         return STATUS_DEVICE_BUSY;
-    }
-    if (ctx->SmmuState.Initialized != 0U) {
-        (VOID)UkeSmmuReadFsr(&ctx->SmmuState, &fault);
-    }
-    if (ctx->WmiCtx != NULL) {
-        wmiCredits = ctx->WmiCtx->WmiTxCredits;
-        wmiTxCmds  = ctx->WmiCtx->WmiTxCmdCount;
-        wmiRxEvts  = ctx->WmiCtx->WmiRxEvtCount;
-        lastWmiEvt = ctx->WmiCtx->LastWmiEventId;
-        keyCmp     = ctx->WmiCtx->KeyInstallCompCount;
-        keySt      = ctx->WmiCtx->LastKeyCompStatus;
-        keyFlg     = ctx->WmiCtx->LastKeyCompFlags;
-        pDelCnt    = ctx->WmiCtx->PeerDeleteRespCount;
     }
     if (ctx->DpState != NULL) {
         KIRQL oldIrql;
         KeAcquireSpinLock(&ctx->DpTxLock, &oldIrql);
         UkeDpReadRingDiag(ctx->DpState, &rdiag);
-        peerMap     = ctx->DpState->PeerMapCount;
-        peerUnmap   = ctx->DpState->PeerUnmapCount;
-        pmW0        = ctx->DpState->LastPeerMapW0;
-        pmW3        = ctx->DpState->LastPeerMapW3;
-        rxDeliv     = ctx->DpState->RxDeliveredCount;
-        rxDrop      = ctx->DpState->RxDroppedErrCount;
-        txSub       = ctx->DpState->TxSubmittedCount;
-        txComp      = ctx->DpState->TxCompletedCount;
-        txCompErr   = ctx->DpState->TxCompErrCount;
-        txTqmOk     = ctx->DpState->TxCompTqmOkCount;
-        txFwOk      = ctx->DpState->TxCompFwOkCount;
-        txFwDrp     = ctx->DpState->TxCompFwDropCount;
-        txFwMec     = ctx->DpState->TxCompFwMecCount;
-        lRxRing     = ctx->DpState->LastRxRingId;
-        lRxMode     = ctx->DpState->LastRxDeliverMode;
-        lRxDrop     = ctx->DpState->LastRxDropReason;
-        lRxEth      = ctx->DpState->LastRxEtherType;
-        lRxW0       = ctx->DpState->LastRxDescW0;
-        lRxW1       = ctx->DpState->LastRxDescW1;
-        lRxW2       = ctx->DpState->LastRxDescW2;
-        lRxW7       = ctx->DpState->LastRxDescW7;
-        lTxEth      = ctx->DpState->LastTxEtherType;
-        lTxSrch     = ctx->DpState->LastTxSearchType;
-        lTxAst      = ctx->DpState->LastTxAstIdx;
-        lTxEnc      = ctx->DpState->LastTxEncType;
-        lTxW3       = ctx->DpState->LastTxDescW3;
-        lTxW4       = ctx->DpState->LastTxDescW4;
-        lTxW5       = ctx->DpState->LastTxDescW5;
-        lTxW6       = ctx->DpState->LastTxDescW6;
-        lTxC2       = ctx->DpState->LastTxCompW2;
-        lTxCSrc     = ctx->DpState->LastTxCompRelSrc;
-        lTxCRsn     = ctx->DpState->LastTxCompRelReason;
-        lTxCPeer    = ctx->DpState->LastTxCompPeerId;
-        firstTxLen  = ctx->DpState->FirstTxLen;
-        RtlCopyMemory(firstTxBytes, ctx->DpState->FirstTxBytes, sizeof(firstTxBytes));
-        firstRxLen  = ctx->DpState->FirstRxLen;
-        firstRxMeta = ctx->DpState->FirstRxMeta;
-        RtlCopyMemory(firstRxBytes, ctx->DpState->FirstRxBytes, sizeof(firstRxBytes));
+        peerMap = ctx->DpState->PeerMapCount;
+        rxDeliv = ctx->DpState->RxDeliveredCount;
+        rxDrop  = ctx->DpState->RxDroppedErrCount;
+        txSub   = ctx->DpState->TxSubmittedCount;
+        txComp  = ctx->DpState->TxCompletedCount;
         KeReleaseSpinLock(&ctx->DpTxLock, oldIrql);
-    }
-    if (wdogCnt != 0U && ctx->SmemVa != NULL) {
-        UkeWpssCaptureCrashReasonIfWdogLocked(ctx, wdogCnt, crashBuf, 255U, &crashLen);
     }
     WdfWaitLockRelease(ctx->Lock);
 
-    /* Mirror key counters to Parameters\Diag as well */
-    UkeWpssWifiWriteDiag(L"WifiWdogIrq", wdogCnt);
-    UkeWpssWifiWriteDiag(L"WifiPeerMap", peerMap);
-    UkeWpssWifiWriteDiag(L"WifiReoDrn", rdiag.ReoDrainedCount);
-    UkeWpssWifiWriteDiag(L"WifiWbmDrn", rdiag.WbmRelDrainedCount);
-    UkeWpssWifiWriteDiag(L"WifiTxSub", txSub);
-    UkeWpssWifiWriteDiag(L"WifiTxComp", txComp);
-    UkeWpssWifiWriteDiag(L"WifiRxDeliv", rxDeliv);
-    UkeWpssWifiWriteDiag(L"WifiRxDrop", rxDrop);
-    UkeWpssWifiWriteDiag(L"WifiTxOk", TxOk);
-    UkeWpssWifiWriteDiag(L"WifiTxDrop", TxDrop);
-    UkeWpssWifiWriteDiag(L"WifiRxQueued", RxQueued);
-    UkeWpssWifiWriteDiag(L"WifiRxDelivered", RxDelivered);
-    UkeWpssWifiWriteDiag(L"WifiQueueFlags", QueueFlags);
-
-    pos = UkeAppendStr(lineBuf, pos, 1520U, "[");
-    pos = UkeAppendStr(lineBuf, pos, 1520U, (Tag != NULL) ? Tag : "DIAG");
-    pos = UkeAppendStr(lineBuf, pos, 1520U, "]");
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "p1", Param1);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "p2", Param2);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "wdog", wdogCnt);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "qFlags", QueueFlags);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "txOk", TxOk);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "txDrop", TxDrop);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "rxQ", RxQueued);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "rxDel", RxDelivered);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "pMap", peerMap);
-    if (peerMap > 0U) {
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "pmW0", pmW0);
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "pmW3", pmW3);
+    /* Batch-mirror key counters to volatile Parameters\Diag in a single registry open/close.
+     * Raw kernel ZwCreateFile text dumps are disabled (S3), so skip dead string formatting. */
+    {
+        const UKE_WPSS_DIAG_DWORD diagEntries[] = {
+            { L"WifiWdogIrq",     wdogCnt },
+            { L"WifiPeerMap",     peerMap },
+            { L"WifiReoDrn",      rdiag.ReoDrainedCount },
+            { L"WifiWbmDrn",      rdiag.WbmRelDrainedCount },
+            { L"WifiTxSub",       txSub },
+            { L"WifiTxComp",      txComp },
+            { L"WifiRxDeliv",     rxDeliv },
+            { L"WifiRxDrop",      rxDrop },
+            { L"WifiTxOk",        TxOk },
+            { L"WifiTxDrop",      TxDrop },
+            { L"WifiRxQueued",    RxQueued },
+            { L"WifiRxDelivered", RxDelivered },
+            { L"WifiQueueFlags",  QueueFlags }
+        };
+        UkeWpssWriteDiagDwords(diagEntries, ARRAYSIZE(diagEntries));
     }
-    if (keyCmp > 0U) {
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "keyCmp", keyCmp);
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "keyFlg", keyFlg);
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "keySt", keySt);
-    }
-    if (pDelCnt > 0U || peerUnmap > 0U) {
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "pDel", pDelCnt);
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "pUnmap", peerUnmap);
-    }
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "txSub", txSub);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "txCmp", txComp);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "txErr", txCompErr);
-    if (txComp > 0U) {
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "tqmOk", txTqmOk);
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "fwOk", txFwOk);
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "fwDrp", txFwDrp);
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "fwMec", txFwMec);
-    }
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "reoDrn", rdiag.ReoDrainedCount);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "wbmDrn", rdiag.WbmRelDrainedCount);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "dpRxOk", rxDeliv);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "dpRxDrp", rxDrop);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "rxEth", lRxEth);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "txEth", lTxEth);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "txSrch", lTxSrch);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "txAst", lTxAst);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "txEnc", lTxEnc);
-    pos = UkeAppendKvHex(lineBuf, pos, 1520U, "tcl0", rdiag.Tcl0HpTp);
-    if (txSub > 0U) {
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "txW3", lTxW3);
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "txW4", lTxW4);
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "txW5", lTxW5);
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "txW6", lTxW6);
-    }
-    if (txComp > 0U) {
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "txCSrc", lTxCSrc);
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "txCRsn", lTxCRsn);
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "txCPeer", lTxCPeer);
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "txC2", lTxC2);
-    }
-    if (firstTxLen > 0U) {
-        static const char kH[16] = { '0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F' };
-        ULONG b;
-        ULONG nBytes = (firstTxLen < 32U) ? firstTxLen : 32U;
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "tx0Len", firstTxLen);
-        pos = UkeAppendStr(lineBuf, pos, 1520U, " TX0=");
-        for (b = 0U; b < nBytes && (pos + 3U) < 1520U; ++b) {
-            lineBuf[pos++] = kH[(firstTxBytes[b] >> 4U) & 0xFU];
-            lineBuf[pos++] = kH[firstTxBytes[b] & 0xFU];
-        }
-        lineBuf[pos] = '\0';
-    }
-    if (firstRxLen > 0U) {
-        static const char kH[16] = { '0','1','2','3','4','5','6','7','8','9','A','B','C','D','E','F' };
-        ULONG b;
-        ULONG nBytes = (firstRxLen < 48U) ? firstRxLen : 48U;
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "rx0Len", firstRxLen);
-        pos = UkeAppendKvHex(lineBuf, pos, 1520U, "rx0Meta", firstRxMeta);
-        pos = UkeAppendStr(lineBuf, pos, 1520U, " RX0=");
-        for (b = 0U; b < nBytes && (pos + 3U) < 1520U; ++b) {
-            lineBuf[pos++] = kH[(firstRxBytes[b] >> 4U) & 0xFU];
-            lineBuf[pos++] = kH[firstRxBytes[b] & 0xFU];
-        }
-        lineBuf[pos] = '\0';
-    }
-    if (CmdHist != NULL && CmdHistCount > 0U) {
-        ULONG c;
-        pos = UkeAppendStr(lineBuf, pos, 1520U, " CMDS=");
-        for (c = 0U; c < CmdHistCount && (pos + 8U) < 1520U; ++c) {
-            if (c > 0U) {
-                pos = UkeAppendStr(lineBuf, pos, 1520U, ",");
-            }
-            pos = UkeAppendHex32(lineBuf, pos, 1520U, (UINT32)CmdHist[c]);
-        }
-    }
-    if (crashLen > 0U) {
-        ULONG c;
-        pos = UkeAppendStr(lineBuf, pos, 1520U, " CRASH=\"");
-        for (c = 0U; c < crashLen && (pos + 4U) < 1520U; ++c) {
-            char ch = crashBuf[c];
-            if (ch >= 0x20 && ch <= 0x7E) {
-                lineBuf[pos++] = ch;
-            } else if (ch == '\r' || ch == '\n') {
-                lineBuf[pos++] = ' ';
-            }
-        }
-        lineBuf[pos] = '\0';
-        pos = UkeAppendStr(lineBuf, pos, 1520U, "\"");
-    }
-    pos = UkeAppendStr(lineBuf, pos, 1534U, "\r\n");
-
-    /* Raw kernel ZwCreateFile writes to C:\UkeDrivers\wpss_diag.txt disabled to prevent symlink EoP (S3). */
-    st = STATUS_SUCCESS;
-    UNREFERENCED_PARAMETER(uPath);
-    UNREFERENCED_PARAMETER(oa);
-    UNREFERENCED_PARAMETER(iosb);
-    UNREFERENCED_PARAMETER(hFile);
-    UNREFERENCED_PARAMETER(st);
-    UNREFERENCED_PARAMETER(pos);
-
-    ExFreePoolWithTag(crashBuf, UKE_WPSS_POOL_TAG);
-    ExFreePoolWithTag(lineBuf, UKE_WPSS_POOL_TAG);
     return STATUS_SUCCESS;
 }
 

@@ -748,6 +748,19 @@ UINT32 UkeDpAllocMgmtTxSlot(
 void UkeDpFreeMgmtTxSlot(UKE_DP_STATE *dp, UINT32 descId);
 
 /* Enqueue one 802.3 Ethernet II frame onto TCL_DATA[0] (0x18) with PoC flush + HP doorbell */
+UINT32 UkeDpTransmitEthFrameEx(
+    UKE_DP_STATE *dp,
+    UINT8 vdevId,
+    const UINT8 *ethFrame,
+    UINT32 ethLen,
+    UINT8 encryptType,
+    UINT8 searchType,
+    UINT16 searchIndex,
+    UINT8 cacheSetNum,
+    UINT8 tid,
+    UINT32 *outCookie
+);
+
 UINT32 UkeDpTransmitEthFrame(
     UKE_DP_STATE *dp,
     UINT8 vdevId,

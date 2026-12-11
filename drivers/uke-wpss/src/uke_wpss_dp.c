@@ -2582,7 +2582,7 @@ void UkeDpFreeMgmtTxSlot(UKE_DP_STATE *dp, UINT32 descId)
     }
 }
 
-UINT32 UkeDpTransmitEthFrame(
+UINT32 UkeDpTransmitEthFrameEx(
     UKE_DP_STATE *dp,
     UINT8 vdevId,
     const UINT8 *ethFrame,
@@ -2591,6 +2591,7 @@ UINT32 UkeDpTransmitEthFrame(
     UINT8 searchType,
     UINT16 searchIndex,
     UINT8 cacheSetNum,
+    UINT8 tid,
     UINT32 *outCookie
 )
 {
@@ -2695,7 +2696,7 @@ UINT32 UkeDpTransmitEthFrame(
          */
         txp.ToFw         = (ethType == 0x888EU) ? 1U : 0U;
         txp.TidOverwrite = 1U;
-        txp.Tid          = (ethType == 0x888EU) ? 6U : 0U;
+        txp.Tid          = (ethType == 0x888EU) ? 6U : (UINT8)(tid & 0x07U);
         txp.LmacId       = 0U;
 
         ringSlot = &tcl->RingVa[tcl->SwHpDwords];
@@ -2727,6 +2728,32 @@ UINT32 UkeDpTransmitEthFrame(
         *outCookie = cookie;
     }
     return UKE_DP_OK;
+}
+
+UINT32 UkeDpTransmitEthFrame(
+    UKE_DP_STATE *dp,
+    UINT8 vdevId,
+    const UINT8 *ethFrame,
+    UINT32 ethLen,
+    UINT8 encryptType,
+    UINT8 searchType,
+    UINT16 searchIndex,
+    UINT8 cacheSetNum,
+    UINT32 *outCookie
+)
+{
+    return UkeDpTransmitEthFrameEx(
+        dp,
+        vdevId,
+        ethFrame,
+        ethLen,
+        encryptType,
+        searchType,
+        searchIndex,
+        cacheSetNum,
+        0U,
+        outCookie
+    );
 }
 
 static int UkeDpMacEq(const UINT8 a[6], const UINT8 b[6])

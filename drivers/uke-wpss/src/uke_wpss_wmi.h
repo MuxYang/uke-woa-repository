@@ -310,8 +310,8 @@ extern "C" {
 #define UKE_WMI_CHAN_INFO_ALLOW_HE          0x00020000U
 #define UKE_WMI_RECENT_EVT_CAP              8U
 
-/* Default Gate F3 2.4 GHz (ch 1-13) + 5 GHz (16 std ch) = 29 channels */
-#define UKE_WMI_DEFAULT_SCAN_CHAN_COUNT     29U
+/* Default Gate F3 2.4 GHz (ch 1-13) + 5 GHz (25 std ch incl. full UNII-2C) = 38 channels */
+#define UKE_WMI_DEFAULT_SCAN_CHAN_COUNT     38U
 #define UKE_WMI_MAX_SCAN_CHANNELS           64U
 
 /* Default timeouts (ms) */

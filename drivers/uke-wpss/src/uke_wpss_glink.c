@@ -151,12 +151,23 @@ UINT32 UkeGlinkTxWrite(
     UINT32 dataLen
 )
 {
-    UINT32 total = hdrLen + dataLen;
-    UINT32 alignedTotal = (total + 7U) & ~7U;
+    UINT32 total;
+    UINT32 alignedTotal;
     UINT32 head;
     UINT32 first;
 
-    if (glink == 0 || glink->TxFifoSize == 0U || alignedTotal == 0U) {
+    if (glink == 0 || glink->TxFifoSize == 0U) {
+        return UKE_QMI_ERR_INVALID_PARAM;
+    }
+    if (hdrLen > glink->TxFifoSize || dataLen > (glink->TxFifoSize - hdrLen)) {
+        return UKE_QMI_ERR_INVALID_PARAM;
+    }
+    total = hdrLen + dataLen;
+    if (total == 0U || total > (0xFFFFFFFFU - 7U)) {
+        return UKE_QMI_ERR_INVALID_PARAM;
+    }
+    alignedTotal = (total + 7U) & ~7U;
+    if (alignedTotal > glink->TxFifoSize) {
         return UKE_QMI_ERR_INVALID_PARAM;
     }
     if (UkeGlinkTxAvail(glink) < alignedTotal) {
@@ -898,6 +909,9 @@ UINT32 UkeGlinkSendIpcrtr(
         while (UkeGlinkTxAvail(glink) < needed) {
             (void)UkeGlinkPollRx(glink);
             if (UkeGlinkNowUs(glink, fallbackUs) >= deadlineUs) {
+                if (sent == 0U) {
+                    intent->InUse = 0U;
+                }
                 return UKE_QMI_ERR_GLINK_TX_FULL;
             }
             UkeGlinkDelayStep(glink, UKE_QMI_POLL_STEP_US, &fallbackUs);
@@ -905,6 +919,9 @@ UINT32 UkeGlinkSendIpcrtr(
 
         err = UkeGlinkTxWrite(glink, hdr, 16U, payload + sent, chunkSize);
         if (err != UKE_QMI_OK) {
+            if (sent == 0U) {
+                intent->InUse = 0U;
+            }
             return err;
         }
         sent += chunkSize;

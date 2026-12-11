@@ -617,3 +617,23 @@ int UkeBtPatchNvmBuffer(
     }
     return 1;
 }
+
+uke_bt_s32 UkeBtStartRadio(void *Context, UKE_BT_RADIO_INIT Init, UKE_BT_RADIO_RESET Reset)
+{
+    uke_bt_s32 status = Init(Context);
+    if (status >= 0) {
+        return status;
+    }
+    Reset(Context);
+    status = Init(Context);
+    if (status < 0) {
+        Reset(Context);
+    }
+    return status;
+}
+
+uke_bt_u32 UkeBtRxWatchdogDelay(const UKE_BT_IBS_STATE *Ibs, int IrqHealthy, int Activity)
+{
+    return IrqHealthy && !Activity && Ibs->HostTx == UkeBtIbsHostAsleep && !Ibs->PeerTxAwake ?
+           UKE_BT_RX_WATCHDOG_ASLEEP_MS : UKE_BT_RX_WATCHDOG_MS;
+}

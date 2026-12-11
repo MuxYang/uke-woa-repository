@@ -715,14 +715,18 @@ UINT32 UkePowerProxyArcOn(UKE_POWER_CTX *ctx)
 
     err = UkePowerRscVoteArc(ctx, ctx->CxAddr, ctx->CxTurboHlvl);
     if (err != UKE_PWR_OK) {
+#if !defined(_KERNEL_MODE) && !defined(UKE_KERNEL_BUILD)
         (void)UkePowerRscVoteArc(ctx, ctx->XoAddr, 0U);
+#endif
         return UkePwrFail(ctx, 41U, err);
     }
 
     err = UkePowerRscVoteArc(ctx, ctx->MxAddr, ctx->MxTurboHlvl);
     if (err != UKE_PWR_OK) {
+#if !defined(_KERNEL_MODE) && !defined(UKE_KERNEL_BUILD)
         (void)UkePowerRscVoteArc(ctx, ctx->CxAddr, 0U);
         (void)UkePowerRscVoteArc(ctx, ctx->XoAddr, 0U);
+#endif
         return UkePwrFail(ctx, 42U, err);
     }
 

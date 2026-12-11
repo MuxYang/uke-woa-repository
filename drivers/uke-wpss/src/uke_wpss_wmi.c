@@ -9,9 +9,10 @@ static const UINT32 g_UkeWmiDefaultScanChannels[UKE_WMI_DEFAULT_SCAN_CHAN_COUNT]
     /* 2.4 GHz channels 1..13 */
     2412U, 2417U, 2422U, 2427U, 2432U, 2437U, 2442U,
     2447U, 2452U, 2457U, 2462U, 2467U, 2472U,
-    /* 5 GHz standard channels (UNII-1, UNII-2A, UNII-2C, UNII-3) */
+    /* 5 GHz standard channels (UNII-1, UNII-2A, full UNII-2C, UNII-3) */
     5180U, 5200U, 5220U, 5240U, 5260U, 5280U, 5300U, 5320U,
-    5500U, 5580U, 5660U,
+    5500U, 5520U, 5540U, 5560U, 5580U, 5600U, 5620U, 5640U,
+    5660U, 5680U, 5700U, 5720U,
     5745U, 5765U, 5785U, 5805U, 5825U
 };
 
@@ -1453,6 +1454,10 @@ static UINT32 UkeWmiSendCmd(
     rc = UkeWmiSendCeWithRetry(ctx, 3U, ctx->TxBuf, htcLen, (UINT16)ctx->WmiEpId);
     if (rc == UKE_WMI_OK) {
         ctx->WmiTxCmdCount++;
+    } else {
+        /* CE did not enqueue the command: refund credits and sequence number to avoid leak. */
+        ctx->WmiTxCredits += creditsNeeded;
+        ctx->EpSeqNo[ctx->WmiEpId]--;
     }
     return rc;
 }
@@ -2253,7 +2258,9 @@ UINT32 UkeWmiInit(
 
     ctx->CreditSize = (htcReady->CreditSize != 0U) ? htcReady->CreditSize : UKE_HTC_DEFAULT_CREDIT_SIZE;
 #if defined(_KERNEL_MODE) || defined(UKE_KERNEL_BUILD)
-    creditAlloc = 1U; /* Run 40: match Pad 7 WCNSS_qcom_cfg.ini gWmiCreditCount=1 (alloc:1) */
+    creditAlloc = (htcReady->CreditCount != 0U)
+        ? ((htcReady->CreditCount > 4U) ? 4U : (UINT32)htcReady->CreditCount)
+        : 1U;
 #else
     creditAlloc = (htcReady->CreditCount != 0U && htcReady->CreditCount <= 255U)
         ? (UINT32)htcReady->CreditCount
@@ -4091,13 +4098,20 @@ static UINT32 UkeWmiSendMgmtFrameViaOps(
 {
     UINT64 dmaIova = 0ULL;
     UINT32 descId = 1U;
+    UINT32 dmaAllocated = 0U;
+    UINT32 rc;
 
     if (ctx->Ops.AllocMgmtTxDma != 0) {
         if (ctx->Ops.AllocMgmtTxDma(ctx->Ops.UserCtx, frame, frameLen, &dmaIova, &descId) != 0U) {
             return UKE_WMI_ERR_MGMT_TX_DMA;
         }
+        dmaAllocated = 1U;
     }
-    return UkeWmiSendMgmtTx(ctx, vdevId, chanFreqMhz, frame, frameLen, dmaIova, descId);
+    rc = UkeWmiSendMgmtTx(ctx, vdevId, chanFreqMhz, frame, frameLen, dmaIova, descId);
+    if (rc != UKE_WMI_OK && dmaAllocated != 0U && ctx->Ops.FreeMgmtTxDma != 0) {
+        ctx->Ops.FreeMgmtTxDma(ctx->Ops.UserCtx, descId, rc);
+    }
+    return rc;
 }
 
 int UkeWmiBuildSaeCommitPayload(

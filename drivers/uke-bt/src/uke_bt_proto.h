@@ -6,11 +6,13 @@
 typedef UINT8  uke_bt_u8;
 typedef UINT16 uke_bt_u16;
 typedef UINT32 uke_bt_u32;
+typedef INT32  uke_bt_s32;
 #else
 #include <stdint.h>
 typedef uint8_t  uke_bt_u8;
 typedef uint16_t uke_bt_u16;
 typedef uint32_t uke_bt_u32;
+typedef int32_t  uke_bt_s32;
 #endif
 
 /* H4 UART packet types */
@@ -109,6 +111,15 @@ typedef struct _UKE_BT_IBS_STATE {
     UKE_BT_IBS_HOST_TX HostTx;
     int PeerTxAwake;
 } UKE_BT_IBS_STATE;
+
+#define UKE_BT_RX_WATCHDOG_MS 500U
+#define UKE_BT_RX_WATCHDOG_ASLEEP_MS 1500U
+
+typedef uke_bt_s32 (*UKE_BT_RADIO_INIT)(void *Context);
+typedef void (*UKE_BT_RADIO_RESET)(void *Context);
+
+uke_bt_s32 UkeBtStartRadio(void *Context, UKE_BT_RADIO_INIT Init, UKE_BT_RADIO_RESET Reset);
+uke_bt_u32 UkeBtRxWatchdogDelay(const UKE_BT_IBS_STATE *Ibs, int IrqHealthy, int Activity);
 
 void UkeBtIbsReceive(UKE_BT_IBS_STATE *State, uke_bt_u8 Byte);
 int UkeBtIbsWakeRequired(const UKE_BT_IBS_STATE *State, int CtsBlocked);
