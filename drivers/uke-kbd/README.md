@@ -9,13 +9,13 @@
 
 v1.0.0.21: Host tests pass (49 assertions); PnP status 0; Pogo hot-plug, cold boot, typing, touchpad, one-shot clean-room 5-step Nanosic mutual authentication via `uke-qtee` (`AuthCompleted=1`, `LastAuthStep=5`, `WatchdogPowerCycleCount=0`, `WatchdogFullResetCount=0`, zero idle re-auths/restarts), Laptop/Slate posture sync via `ACPI\UKES0060` (`PNP0C60` -> `msgpiowin32`, `ConvertibleSlateMode` `1`/`0`), and native Windows 11 HID Keyboard Backlight (`0x0C/0x07`, Dynamic Lighting / `BacklightServer` slider + default `Win+Ctrl+Up/Down` with user-mode hotkey handoff via `\DosDevices\UkeKbd`) verified on device.
 
-Unreleased: Host tests pass (70 assertions, including the idle/DRIPS recovery gate truth table). The gated recovery was exercised on a single user device through registry telemetry only (`PogoRawStatus` 0x23 -> 0x27, `AuthSuccessCount` 1 -> 11, `ReactivateCount` 1 -> 7, `VhfReportCount` 0 -> 87 across hot-plug cycles); it has not been re-verified by the maintainer.
+Unreleased: Host tests pass (74 assertions, including the idle/DRIPS gate, the recovery-step truth table and the `0x24` REAUTH/INIT parse). On a single user device the explicit `0x24` INIT request was observed at boot and re-authenticated, and after blocking standby the link recovered (`PogoRawStatus` 0x23 -> 0x27, `AuthSuccessCount` 1 -> 11, `ReactivateCount` 1 -> 7, `VhfReportCount` 0 -> 87); it has not been re-verified by the maintainer.
 
 ## Limits
 
 Requires the Nanosic MCU firmware from the user's own device (and `uke-qtee` + `devauth.mbn` for mutual authentication); firmware is not in this repository.
 
-The gated idle/DRIPS recovery re-arms the host-tested health state machine only when the pogo link looks dead: the Auth bit in `PogoRawStatus` stays clear for 3 s, or no frame and no interrupt arrives for 10 s while the pogo is still reported connected. An idle keyboard is never probed or power-cycled. A recovery may pulse the MCU reset pin once before re-activation.
+The gated idle/DRIPS recovery is independent of the `UkeKbdHealthTick()` state machine (which disarms without recent VHF input) and never probes. It arms only when the pogo is still reported connected with host init done, and either the Auth bit in `PogoRawStatus` stays clear for 3 s or no frame and no interrupt arrives for 10 s. It re-authenticates first and escalates to a single bounded MCU reset-pin pulse after two consecutive failed attempts, with a 15 s minimum interval; the one-shot diag timer is re-armed from `UkeKbdScheduleDeadlines()` so a silent link keeps being sampled at 1 Hz. An idle keyboard is never probed or power-cycled. Explicit `0x24` REAUTH (`0x64`) / INIT (`0x01`) requests from the MCU always re-authenticate, even when the driver still believes it is authenticated.
 
 ## Build
 

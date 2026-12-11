@@ -167,6 +167,27 @@ static inline int UkeKbdIdleRecoveryArmed(int connected, int hostInitDone, int a
     return silentSeconds >= UKE_KBD_IDLE_LINK_SILENT_SECONDS ? UKE_KBD_IDLE_REC_ARM : UKE_KBD_IDLE_REC_NONE;
 }
 
+/*
+ * Recovery step for the gated idle/DRIPS path. It deliberately does NOT use the
+ * UkeKbdHealthTick() state machine: that machine disarms unless VHF input arrived
+ * inside the 30 s arm window, which is exactly the state after an idle pause.
+ */
+#define UKE_KBD_IDLE_ACTION_NONE   0
+#define UKE_KBD_IDLE_ACTION_REAUTH 1
+#define UKE_KBD_IDLE_ACTION_RESET  2
+
+#define UKE_KBD_IDLE_MIN_INTERVAL_SECONDS 15U
+#define UKE_KBD_IDLE_RESET_AFTER_FAILURES 2U
+
+static inline int UkeKbdIdleRecoveryStep(int inFlight, int intervalOk, int failures)
+{
+    if (inFlight || !intervalOk) {
+        return UKE_KBD_IDLE_ACTION_NONE;
+    }
+    return failures >= (int)UKE_KBD_IDLE_RESET_AFTER_FAILURES
+        ? UKE_KBD_IDLE_ACTION_RESET : UKE_KBD_IDLE_ACTION_REAUTH;
+}
+
 typedef struct _UKE_KBD_HEALTH_STATE {
     uke_u64 LastInputTick;       /* time of the last observed VHF input (100 ns) */
     uke_u64 LastProbeTick;       /* time the last probe was armed (100 ns) */
@@ -262,6 +283,8 @@ typedef struct _UKE_KBD_VENDOR_INFO {
     uke_u8  HasLedAck;
     uke_u8  LedAckVal;
     uke_u8  HasAuthRequest;
+    uke_u8  HasReauthRequest;   /* 0x38 0x80 0x24 explicit MCU MiAuth re-request */
+    uke_u8  ReauthRequestVal;   /* 0x64 = REAUTH, 0x01 = INIT */
     uke_u8  HasStep5Reply;
     uke_u8  Step5Status;
     uke_u8  HasVendorHeartbeat;

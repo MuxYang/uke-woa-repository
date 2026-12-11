@@ -27,6 +27,48 @@ static void TestIdleRecoveryGate(int *passCount, int *failCount)
     ok = (UkeKbdIdleRecoveryArmed(0, 1, 1, 999U, 999U) == UKE_KBD_IDLE_REC_NONE) &&
          (UkeKbdIdleRecoveryArmed(1, 0, 1, 999U, 999U) == UKE_KBD_IDLE_REC_NONE);
     if (ok) { (*passCount)++; } else { (*failCount)++; }
+
+    /* Recovery step: an in-flight attempt or an unexpired interval never acts. */
+    ok = (UkeKbdIdleRecoveryStep(1, 1, 0) == UKE_KBD_IDLE_ACTION_NONE) &&
+         (UkeKbdIdleRecoveryStep(0, 0, 0) == UKE_KBD_IDLE_ACTION_NONE);
+    if (ok) { (*passCount)++; } else { (*failCount)++; }
+
+    /* First attempts only re-authenticate; the failure streak escalates to one MCU reset. */
+    ok = (UkeKbdIdleRecoveryStep(0, 1, 0) == UKE_KBD_IDLE_ACTION_REAUTH) &&
+         (UkeKbdIdleRecoveryStep(0, 1, UKE_KBD_IDLE_RESET_AFTER_FAILURES - 1) == UKE_KBD_IDLE_ACTION_REAUTH) &&
+         (UkeKbdIdleRecoveryStep(0, 1, UKE_KBD_IDLE_RESET_AFTER_FAILURES) == UKE_KBD_IDLE_ACTION_RESET);
+    if (ok) { (*passCount)++; } else { (*failCount)++; }
+}
+
+static void TestReauthRequestParse(int *passCount, int *failCount)
+{
+    uke_u8 frame[UKE_KBD_I2C_READ_LEN];
+    UKE_KBD_PARSED_REPORT rep;
+    UKE_KBD_VENDOR_INFO vi;
+    uke_u32 off;
+    int ok;
+
+    /* 0x38 0x80 0x24 with 0x64 = explicit REAUTH request. */
+    memset(frame, 0, sizeof(frame));
+    memset(&vi, 0, sizeof(vi));
+    frame[0] = 0x57U; frame[1] = 0x40U; frame[2] = 0x39U;
+    frame[3] = 0x22U; frame[4] = 0x31U; frame[5] = 0x38U; frame[6] = 0x80U;
+    frame[7] = 0x24U; frame[8] = 0x01U; frame[9] = 0x64U;
+    off = UKE_KBD_I2C_FRAME_HDR_LEN;
+    ok = (UkeKbdParseI2cFrameNext(frame, sizeof(frame), &off, &rep, &vi) == 0) &&
+         (vi.HasReauthRequest == 1U) && (vi.ReauthRequestVal == 0x64U);
+    if (ok) { (*passCount)++; } else { (*failCount)++; }
+
+    /* 0x38 0x80 0x24 with 0x01 = explicit INIT request. */
+    memset(frame, 0, sizeof(frame));
+    memset(&vi, 0, sizeof(vi));
+    frame[0] = 0x57U; frame[1] = 0x40U; frame[2] = 0x39U;
+    frame[3] = 0x22U; frame[4] = 0x31U; frame[5] = 0x38U; frame[6] = 0x80U;
+    frame[7] = 0x24U; frame[8] = 0x01U; frame[9] = 0x01U;
+    off = UKE_KBD_I2C_FRAME_HDR_LEN;
+    ok = (UkeKbdParseI2cFrameNext(frame, sizeof(frame), &off, &rep, &vi) == 0) &&
+         (vi.HasReauthRequest == 1U) && (vi.ReauthRequestVal == 0x01U);
+    if (ok) { (*passCount)++; } else { (*failCount)++; }
 }
 
 static void TestInputRelease(void)
@@ -1046,11 +1088,12 @@ int main(void)
         TestNanosicAuditExtensions(&extPass, &extFail);
         TestHealthWatchdog(&extPass, &extFail);
         TestIdleRecoveryGate(&extPass, &extFail);
+        TestReauthRequestParse(&extPass, &extFail);
         TestInputRelease();
         TestSlateModeLogic(&extPass, &extFail);
         TestNativeBacklightProto(&extPass, &extFail);
         TestWinCtrlBacklightCombo(&extPass, &extFail);
-        if (extFail != 0 || extPass != 34) {
+        if (extFail != 0 || extPass != 38) {
             printf("UKE_KBD_HOST_TEST=FAIL (extPass=%d extFail=%d)\n", extPass, extFail);
             return 1;
         }
