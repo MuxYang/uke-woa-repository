@@ -188,6 +188,35 @@ static inline int UkeKbdIdleRecoveryStep(int inFlight, int intervalOk, int failu
         ? UKE_KBD_IDLE_ACTION_RESET : UKE_KBD_IDLE_ACTION_REAUTH;
 }
 
+/*
+ * Settle the gated idle/DRIPS bookkeeping for one watchdog sample.
+ *
+ * armed != 0: the gate is open, so the previous attempt is resolved before a new
+ *             one starts. A restored Auth bit clears the streak; an attempt that
+ *             never authenticated counts as one failure.
+ * armed == 0: traffic disarmed the gate. Only a real authentication recovery may
+ *             drop the in-flight marker and the failure streak. A partial reply
+ *             (an AUTH_START that never completes step 3) refreshes
+ *             LastLinkActivityTick without authenticating, and clearing there
+ *             would keep the two-failure MCU reset threshold unreachable.
+ *
+ * Returns the updated failure streak and writes the new in-flight marker.
+ */
+static inline int UkeKbdIdleSettle(int armed, int pending, int authCompleted,
+                                   int failures, int *outPending)
+{
+    if (authCompleted != 0) {
+        *outPending = 0;
+        return 0;
+    }
+    if (armed != 0) {
+        *outPending = 0;
+        return pending != 0 ? failures + 1 : failures;
+    }
+    *outPending = pending;
+    return failures;
+}
+
 typedef struct _UKE_KBD_HEALTH_STATE {
     uke_u64 LastInputTick;       /* time of the last observed VHF input (100 ns) */
     uke_u64 LastProbeTick;       /* time the last probe was armed (100 ns) */

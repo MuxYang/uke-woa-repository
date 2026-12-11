@@ -40,6 +40,49 @@ static void TestIdleRecoveryGate(int *passCount, int *failCount)
     if (ok) { (*passCount)++; } else { (*failCount)++; }
 }
 
+static void TestIdleSettlePartialReplies(int *passCount, int *failCount)
+{
+    int pending = 0;
+    int failures = 0;
+    int authCompleted = 0;
+    int action = UKE_KBD_IDLE_ACTION_NONE;
+    int ok;
+    int i;
+
+    /*
+     * A partial AUTH_START reply refreshes LastLinkActivityTick and disarms the
+     * gate without authenticating. The in-flight attempt and the failure streak
+     * must survive that traffic, otherwise repeated partial replies never reach
+     * the two-failure MCU reset threshold.
+     */
+    for (i = 0; i < 3; ++i) {
+        failures = UkeKbdIdleSettle(1, pending, authCompleted, failures, &pending);
+        action = UkeKbdIdleRecoveryStep(pending, 1, failures);
+        pending = 1;       /* the re-auth attempt is now in flight */
+        authCompleted = 0; /* step 3 never completed */
+        failures = UkeKbdIdleSettle(0, pending, authCompleted, failures, &pending);
+    }
+
+    ok = (failures >= (int)UKE_KBD_IDLE_RESET_AFTER_FAILURES) &&
+         (action == UKE_KBD_IDLE_ACTION_RESET) && (pending == 1);
+    if (ok) { (*passCount)++; } else { (*failCount)++; }
+
+    /* A partial reply alone must never clear the streak or the in-flight marker. */
+    failures = UkeKbdIdleSettle(0, 1, 0, 1, &pending);
+    ok = (failures == 1) && (pending == 1);
+    if (ok) { (*passCount)++; } else { (*failCount)++; }
+
+    /* Real authentication recovery clears both. */
+    failures = UkeKbdIdleSettle(0, 1, 1, 2, &pending);
+    ok = (failures == 0) && (pending == 0);
+    if (ok) { (*passCount)++; } else { (*failCount)++; }
+
+    /* An armed sample resolves an in-flight attempt as exactly one failure. */
+    failures = UkeKbdIdleSettle(1, 1, 0, 0, &pending);
+    ok = (failures == 1) && (pending == 0);
+    if (ok) { (*passCount)++; } else { (*failCount)++; }
+}
+
 static void TestReauthRequestParse(int *passCount, int *failCount)
 {
     uke_u8 frame[UKE_KBD_I2C_READ_LEN];
@@ -1088,12 +1131,13 @@ int main(void)
         TestNanosicAuditExtensions(&extPass, &extFail);
         TestHealthWatchdog(&extPass, &extFail);
         TestIdleRecoveryGate(&extPass, &extFail);
+        TestIdleSettlePartialReplies(&extPass, &extFail);
         TestReauthRequestParse(&extPass, &extFail);
         TestInputRelease();
         TestSlateModeLogic(&extPass, &extFail);
         TestNativeBacklightProto(&extPass, &extFail);
         TestWinCtrlBacklightCombo(&extPass, &extFail);
-        if (extFail != 0 || extPass != 38) {
+        if (extFail != 0 || extPass != 42) {
             printf("UKE_KBD_HOST_TEST=FAIL (extPass=%d extFail=%d)\n", extPass, extFail);
             return 1;
         }
