@@ -17,6 +17,11 @@ typedef struct _UKE_GPIO_CONTEXT {
     ULONG64          ConnectedIoMask[UKE_TLMM_TOTAL_BANKS];
     USHORT           ConnectedIoRef[UKE_TLMM_TOTAL_PINS];
     ULONG64          TrackedIntrMask[UKE_TLMM_TOTAL_BANKS];
+    ULONG64          SavedIntrMask[UKE_TLMM_TOTAL_BANKS];
+    ULONG64          SavedIoMask[UKE_TLMM_TOTAL_BANKS];
+    ULONG            SavedCtl[UKE_TLMM_TOTAL_PINS];
+    ULONG            SavedIo[UKE_TLMM_TOTAL_PINS];
+    ULONG            SavedIntrCfg[UKE_TLMM_TOTAL_PINS];
 } UKE_GPIO_CONTEXT, *PUKE_GPIO_CONTEXT;
 
 static BOOLEAN g_GpioClxRegistered = FALSE;
@@ -113,27 +118,8 @@ static VOID UkeGpioWritePassiveDiag(
 
 static VOID UkeGpioDumpHwDiag(_In_ PUKE_GPIO_CONTEXT ctx)
 {
-    PHYSICAL_ADDRESS gicPa;
-    volatile ULONG *gic;
     ULONG pin;
     ULONG preEnCnt = 0U, preStsCnt = 0U, firstEnPin = 0xFFFFFFFFU, firstStsPin = 0xFFFFFFFFU;
-
-    gicPa.QuadPart = 0x17100000LL;
-    gic = (volatile ULONG *)MmMapIoSpaceEx(gicPa, 0x8000U, PAGE_READONLY | PAGE_NOCACHE);
-    if (gic != NULL) {
-        UkeGpioWritePassiveDiag(L"GicdCtlr", READ_REGISTER_ULONG(&gic[0x0000U / 4U]));
-        UkeGpioWritePassiveDiag(L"GicdEn240", READ_REGISTER_ULONG(&gic[0x011CU / 4U]));
-        UkeGpioWritePassiveDiag(L"GicdPend240", READ_REGISTER_ULONG(&gic[0x021CU / 4U]));
-        UkeGpioWritePassiveDiag(L"GicdAct240", READ_REGISTER_ULONG(&gic[0x031CU / 4U]));
-        UkeGpioWritePassiveDiag(L"GicdPrio240", READ_REGISTER_ULONG(&gic[0x04F0U / 4U]));
-        UkeGpioWritePassiveDiag(L"GicdRoute240Lo", READ_REGISTER_ULONG(&gic[0x6780U / 4U]));
-        UkeGpioWritePassiveDiag(L"GicdRoute240Hi", READ_REGISTER_ULONG(&gic[0x6784U / 4U]));
-        UkeGpioWritePassiveDiag(L"GicdRoute800Lo", READ_REGISTER_ULONG(&gic[0x7900U / 4U]));
-        UkeGpioWritePassiveDiag(L"GicdRoute800Hi", READ_REGISTER_ULONG(&gic[0x7904U / 4U]));
-        UkeGpioWritePassiveDiag(L"GicdPrio388", READ_REGISTER_ULONG(&gic[0x0584U / 4U]));
-        UkeGpioWritePassiveDiag(L"GicdPrio800", READ_REGISTER_ULONG(&gic[0x0720U / 4U]));
-        MmUnmapIoSpace((PVOID)gic, 0x8000U);
-    }
 
     if (ctx->MmioBase != NULL) {
         for (pin = 0U; pin < UKE_TLMM_TOTAL_PINS; ++pin) {
@@ -262,15 +248,103 @@ static NTSTATUS UkeGpioReleaseController(
     return STATUS_SUCCESS;
 }
 
+static VOID UkeGpioTransferInterruptContext(PUKE_GPIO_CONTEXT ctx, BOOLEAN Restore)
+{
+    for (BANK_ID bank = 0; bank < UKE_TLMM_TOTAL_BANKS; ++bank) {
+        ULONG64 mask;
+        GPIO_CLX_AcquireInterruptLock(ctx, bank);
+        mask = ctx->TrackedIntrMask[bank] & UkeGpioBankValidMask(bank);
+        if (Restore) {
+            mask &= ctx->SavedIntrMask[bank];
+        }
+        for (PIN_NUMBER pin = 0; pin < UkeGpioBankPinCount(bank); ++pin) {
+            uke_u32 ctlOffset, cfgOffset;
+            ULONG globalPin = bank * UKE_TLMM_PINS_PER_BANK + pin;
+            if ((mask & (1ULL << pin)) == 0ULL ||
+                !UkeGpioPinOffset(ctx->TileOffset, bank, pin, UKE_TLMM_REG_CTL, &ctlOffset) ||
+                !UkeGpioPinOffset(ctx->TileOffset, bank, pin, UKE_TLMM_REG_INTR_CFG, &cfgOffset)) {
+                continue;
+            }
+            if (Restore) {
+                ULONG ctl = UkeGpioReadReg(ctx, ctlOffset);
+                ULONG cfg = UkeGpioReadReg(ctx, cfgOffset);
+                ULONG newCtl = UkeGpioRestoreCtlValue(ctl, ctx->SavedCtl[globalPin]);
+                ULONG newCfg = UkeGpioRestoreIntrCfgValue(cfg, ctx->SavedIntrCfg[globalPin]);
+                if (ctl != newCtl) {
+                    UkeGpioWriteReg(ctx, ctlOffset, newCtl);
+                }
+                if (cfg != newCfg) {
+                    UkeGpioWriteReg(ctx, cfgOffset, newCfg);
+                    (void)UkeGpioReadReg(ctx, cfgOffset);
+                }
+                /* INTR_STATUS may contain the edge that brought the CPU back. */
+            } else {
+                ctx->SavedCtl[globalPin] = UkeGpioReadReg(ctx, ctlOffset);
+                ctx->SavedIntrCfg[globalPin] = UkeGpioReadReg(ctx, cfgOffset);
+            }
+        }
+        ctx->SavedIntrMask[bank] = Restore ? 0ULL : mask;
+        GPIO_CLX_ReleaseInterruptLock(ctx, bank);
+    }
+}
+
+static VOID UkeGpioTransferIoContext(PUKE_GPIO_CONTEXT ctx, BOOLEAN Restore)
+{
+    KIRQL oldIrql;
+    KeAcquireSpinLock(&ctx->IoLock, &oldIrql);
+    for (BANK_ID bank = 0; bank < UKE_TLMM_TOTAL_BANKS; ++bank) {
+        ULONG64 mask = ctx->ConnectedIoMask[bank] & UkeGpioBankValidMask(bank);
+        if (Restore) {
+            mask &= ctx->SavedIoMask[bank];
+        }
+        for (PIN_NUMBER pin = 0; pin < UkeGpioBankPinCount(bank); ++pin) {
+            uke_u32 ctlOffset, ioOffset;
+            ULONG globalPin = bank * UKE_TLMM_PINS_PER_BANK + pin;
+            if ((mask & (1ULL << pin)) == 0ULL ||
+                !UkeGpioPinOffset(ctx->TileOffset, bank, pin, UKE_TLMM_REG_CTL, &ctlOffset) ||
+                !UkeGpioPinOffset(ctx->TileOffset, bank, pin, UKE_TLMM_REG_IO, &ioOffset)) {
+                continue;
+            }
+            if (Restore) {
+                ULONG savedCtl = ctx->SavedCtl[globalPin];
+                if ((savedCtl & UKE_TLMM_CTL_OE_BIT) != 0U) {
+                    ULONG ioVal = UkeGpioReadReg(ctx, ioOffset);
+                    if ((ctx->SavedIo[globalPin] & UKE_TLMM_IO_OUT_BIT) != 0U) {
+                        ioVal |= UKE_TLMM_IO_OUT_BIT;
+                    } else {
+                        ioVal &= ~UKE_TLMM_IO_OUT_BIT;
+                    }
+                    UkeGpioWriteReg(ctx, ioOffset, ioVal);
+                }
+                if (UkeGpioReadReg(ctx, ctlOffset) != savedCtl) {
+                    UkeGpioWriteReg(ctx, ctlOffset, savedCtl);
+                }
+            } else {
+                ctx->SavedCtl[globalPin] = UkeGpioReadReg(ctx, ctlOffset);
+                ctx->SavedIo[globalPin] = UkeGpioReadReg(ctx, ioOffset);
+            }
+        }
+        ctx->SavedIoMask[bank] = Restore ? 0ULL : mask;
+    }
+    KeReleaseSpinLock(&ctx->IoLock, oldIrql);
+}
+
 static NTSTATUS UkeGpioStartController(
     _In_ PVOID Context,
     _In_ BOOLEAN RestoreContext,
     _In_ WDF_POWER_DEVICE_STATE PreviousPowerState
 )
 {
-    UNREFERENCED_PARAMETER(Context);
-    UNREFERENCED_PARAMETER(RestoreContext);
+    PUKE_GPIO_CONTEXT ctx = (PUKE_GPIO_CONTEXT)Context;
     UNREFERENCED_PARAMETER(PreviousPowerState);
+
+    if (RestoreContext && ctx->MmioBase != NULL) {
+        UkeGpioTransferIoContext(ctx, TRUE);
+        UkeGpioTransferInterruptContext(ctx, TRUE);
+    } else {
+        RtlZeroMemory(ctx->SavedIoMask, sizeof(ctx->SavedIoMask));
+        RtlZeroMemory(ctx->SavedIntrMask, sizeof(ctx->SavedIntrMask));
+    }
     UkeGpioWritePassiveDiag(L"DiagStep", 7U);
     return STATUS_SUCCESS;
 }
@@ -281,9 +355,16 @@ static NTSTATUS UkeGpioStopController(
     _In_ WDF_POWER_DEVICE_STATE TargetState
 )
 {
-    UNREFERENCED_PARAMETER(Context);
-    UNREFERENCED_PARAMETER(SaveContext);
+    PUKE_GPIO_CONTEXT ctx = (PUKE_GPIO_CONTEXT)Context;
     UNREFERENCED_PARAMETER(TargetState);
+
+    if (SaveContext && ctx->MmioBase != NULL) {
+        UkeGpioTransferIoContext(ctx, FALSE);
+        UkeGpioTransferInterruptContext(ctx, FALSE);
+    } else {
+        RtlZeroMemory(ctx->SavedIoMask, sizeof(ctx->SavedIoMask));
+        RtlZeroMemory(ctx->SavedIntrMask, sizeof(ctx->SavedIntrMask));
+    }
     return STATUS_SUCCESS;
 }
 
@@ -569,34 +650,6 @@ static NTSTATUS UkeGpioQueryActiveInterrupts(
         }
     }
 
-    if (active == 0ULL) {
-        /* Scrub any untracked KPSS-targeted TLMM pin stuck asserting the shared level GSI 240.
-         * Never scrub pins in TrackedIntrMask: EnableInterrupt arms hardware before GpioClx
-         * updates EnabledMask, so a fast edge (e.g. NT36532 on wake) can race EnabledMask. */
-        ULONG64 valid = UkeGpioBankValidMask(QueryActiveParameters->BankId);
-        ULONG64 tracked = (QueryActiveParameters->BankId < UKE_TLMM_TOTAL_BANKS)
-            ? ctx->TrackedIntrMask[QueryActiveParameters->BankId]
-            : 0ULL;
-        ULONG64 protectedMask = enabled | tracked;
-        for (pin = 0; pin < pinCount; pin++) {
-            uke_u32 cfgOff, statusOff;
-            if ((valid & (1ULL << pin)) == 0ULL || (protectedMask & (1ULL << pin)) != 0ULL) {
-                continue;
-            }
-            if (UkeGpioPinOffset(ctx->TileOffset, QueryActiveParameters->BankId, pin, UKE_TLMM_REG_INTR_CFG, &cfgOff) &&
-                UkeGpioPinOffset(ctx->TileOffset, QueryActiveParameters->BankId, pin, UKE_TLMM_REG_INTR_STATUS, &statusOff)) {
-                ULONG cfg = UkeGpioReadReg(ctx, cfgOff);
-                if ((cfg & UKE_TLMM_INTR_ENABLE_BIT) != 0U &&
-                    ((cfg & UKE_TLMM_INTR_TARGET_MASK) >> UKE_TLMM_INTR_TARGET_SHIFT) == UKE_TLMM_INTR_TARGET_KPSS &&
-                    (UkeGpioReadReg(ctx, statusOff) & UKE_TLMM_INTR_STATUS_BIT) != 0U) {
-                    UkeGpioWriteReg(ctx, cfgOff, cfg & ~(UKE_TLMM_INTR_ENABLE_BIT | UKE_TLMM_INTR_RAW_STATUS_BIT));
-                    UkeGpioWriteReg(ctx, statusOff, 0U);
-                    (void)UkeGpioReadReg(ctx, statusOff);
-                }
-            }
-        }
-    }
-
     QueryActiveParameters->ActiveMask = active;
     return STATUS_SUCCESS;
 }
@@ -824,21 +877,20 @@ static NTSTATUS UkeGpioDisconnectIoPins(
             }
             if (ctx->ConnectedIoRef[globalPin] == 0U) {
                 ctx->ConnectedIoMask[DisconnectParameters->BankId] &= ~(1ULL << p);
-            }
-        }
-
-        if (!DisconnectParameters->DisconnectFlags.PreserveConfiguration &&
-            DisconnectParameters->DisconnectMode == ConnectModeOutput) {
-            uke_u32 ctlOff;
-            if (UkeGpioPinOffset(
-                    ctx->TileOffset,
-                    DisconnectParameters->BankId,
-                    p,
-                    UKE_TLMM_REG_CTL,
-                    &ctlOff)) {
-                ULONG ctl = UkeGpioReadReg(ctx, ctlOff);
-                ctl &= ~UKE_TLMM_CTL_OE_BIT;
-                UkeGpioWriteReg(ctx, ctlOff, ctl);
+                if (!DisconnectParameters->DisconnectFlags.PreserveConfiguration &&
+                    DisconnectParameters->DisconnectMode == ConnectModeOutput) {
+                    uke_u32 ctlOff;
+                    if (UkeGpioPinOffset(
+                            ctx->TileOffset,
+                            DisconnectParameters->BankId,
+                            p,
+                            UKE_TLMM_REG_CTL,
+                            &ctlOff)) {
+                        ULONG ctl = UkeGpioReadReg(ctx, ctlOff);
+                        ctl &= ~UKE_TLMM_CTL_OE_BIT;
+                        UkeGpioWriteReg(ctx, ctlOff, ctl);
+                    }
+                }
             }
         }
     }
@@ -873,7 +925,8 @@ static NTSTATUS UkeGpioReadGpioPinsUsingMask(
 
     KeAcquireSpinLock(&ctx->IoLock, &oldIrql);
     if (ReadParameters->BankId < UKE_TLMM_TOTAL_BANKS) {
-        readMask = ctx->ConnectedIoMask[ReadParameters->BankId] &
+        readMask = (ctx->ConnectedIoMask[ReadParameters->BankId] |
+                    ctx->TrackedIntrMask[ReadParameters->BankId]) &
                    UkeGpioBankValidMask(ReadParameters->BankId);
     }
     for (pin = 0; pin < pinCount; pin++) {
@@ -957,7 +1010,7 @@ static VOID UkeGpioWriteDiagDword(
     UNICODE_STRING valName;
     NTSTATUS status;
 
-    if (RegistryPath == NULL || RegistryPath->Buffer == NULL) {
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL || RegistryPath == NULL || RegistryPath->Buffer == NULL) {
         return;
     }
 
@@ -969,10 +1022,18 @@ static VOID UkeGpioWriteDiagDword(
 
     RtlInitUnicodeString(&paramName, L"Parameters");
     InitializeObjectAttributes(&oa, &paramName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, regKey, NULL);
-    status = ZwCreateKey(&paramKey, KEY_SET_VALUE, &oa, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
+    status = ZwCreateKey(&paramKey, KEY_CREATE_SUB_KEY | KEY_SET_VALUE, &oa, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
     if (NT_SUCCESS(status)) {
-        RtlInitUnicodeString(&valName, ValueName);
-        (void)ZwSetValueKey(paramKey, &valName, 0, REG_DWORD, &Value, sizeof(Value));
+        HANDLE diagKey = NULL;
+        UNICODE_STRING diagName;
+        OBJECT_ATTRIBUTES oaDiag;
+        RtlInitUnicodeString(&diagName, L"Diag");
+        InitializeObjectAttributes(&oaDiag, &diagName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, paramKey, NULL);
+        if (NT_SUCCESS(ZwCreateKey(&diagKey, KEY_SET_VALUE, &oaDiag, 0, NULL, REG_OPTION_VOLATILE, NULL))) {
+            RtlInitUnicodeString(&valName, ValueName);
+            (void)ZwSetValueKey(diagKey, &valName, 0, REG_DWORD, &Value, sizeof(Value));
+            ZwClose(diagKey);
+        }
         ZwClose(paramKey);
     }
 

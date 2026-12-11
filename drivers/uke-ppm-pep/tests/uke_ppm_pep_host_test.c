@@ -3,7 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "uke_epss_hw.h"
+#include "uke_ppm_idle.h"
 
 static size_t ToUtf16(const char *ascii, uint16_t *buf, size_t cap)
 {
@@ -215,8 +215,48 @@ static void TestPerfSelectionAndClamping(void)
     assert(epssIdx == 12U && freqMhz == 1901U);
 }
 
+static void TestIdleAndPlatform(void)
+{
+    const unsigned rtcBit = 1U << 2U;
+    unsigned registered = 0U;
+
+    assert(UkePpmValidPlatformNotification(UKE_PPM_UNKNOWN_CPU_STATE, UKE_PPM_PLATFORM_WFI));
+    assert(!UkePpmValidPlatformNotification(UKE_PPM_UNKNOWN_CPU_STATE, UKE_PPM_NO_PLATFORM));
+    assert(!UkePpmValidIdle(UKE_PPM_UNKNOWN_CPU_STATE, UKE_PPM_PLATFORM_WFI));
+    assert(UkePpmValidIdle(UKE_PPM_WFI_STATE, UKE_PPM_NO_PLATFORM));
+    assert(UkePpmValidIdle(UKE_PPM_WFI_STATE, UKE_PPM_PLATFORM_WFI));
+    assert(!UkePpmValidIdle(1U, UKE_PPM_NO_PLATFORM));
+    assert(!UkePpmValidIdle(UKE_PPM_WFI_STATE, 1U));
+    assert(UkePpmWfiVeto(UKE_PPM_NO_PLATFORM, 0U, rtcBit) == 0U);
+    for (unsigned cpu = 0U; cpu < UKE_EPSS_CPU_COUNT; ++cpu) {
+        assert(UkePpmWfiVeto(UKE_PPM_PLATFORM_WFI, registered, 0U) == UKE_PPM_VETO_TOPOLOGY);
+        assert(UkePpmValidPlatformAttempt(cpu, UKE_PPM_PLATFORM_WFI));
+        assert(!UkePpmValidPlatformAttempt(cpu, UKE_PPM_NO_PLATFORM));
+        registered |= 1U << cpu;
+    }
+
+    assert(UkePpmWfiVeto(UKE_PPM_PLATFORM_WFI, registered, 0U) == 0U);
+    assert(UkePpmDeviceVetoMask(false, UkePpmDeviceActive, rtcBit) == 0U);
+    assert(UkePpmDeviceVetoMask(true, UkePpmDeviceEmpty, rtcBit) == 0U);
+    assert(UkePpmDeviceVetoMask(true, UkePpmDeviceIdle, rtcBit) == 0U);
+    assert(UkePpmDeviceVetoMask(true, UkePpmDeviceActive, rtcBit) == rtcBit);
+    assert(UkePpmWfiVeto(UKE_PPM_PLATFORM_WFI, registered, rtcBit) == UKE_PPM_VETO_DEVICE);
+    registered &= ~(1U << 7U);
+    assert(UkePpmWfiVeto(UKE_PPM_PLATFORM_WFI, registered, rtcBit) == UKE_PPM_VETO_TOPOLOGY);
+
+    assert(UkePpmElapsed100ns(10U, 25U) == 15U);
+    assert(UkePpmElapsed100ns(17U, 17U) == 0U);
+    assert(UkePpmElapsed100ns(20U, 10U) == 0U);
+    assert(UkePpmCsEdge(false, false, true) == 0U);
+    assert(UkePpmCsEdge(true, false, true) == 1U);
+    assert(UkePpmCsEdge(true, true, true) == 0U);
+    assert(UkePpmCsEdge(true, true, false) == 2U);
+    assert(UkePpmCsEdge(true, false, false) == 0U);
+}
+
 int main(void)
 {
+    TestIdleAndPlatform();
     TestCpuDomainMapping();
     TestDeviceIdParsing();
     TestRawLutDecodingAndOrdering();

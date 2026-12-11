@@ -231,12 +231,9 @@ uke_u32 UkeGpioBuildIntrCfgValue(
         }
     }
 
-    if ((cfg & UKE_TLMM_INTR_WAKEUP_PRESENT_BIT) != 0U) {
-        if (enableLine) {
-            cfg |= UKE_TLMM_INTR_WAKEUP_ENABLE_BIT;
-        } else {
-            cfg &= ~UKE_TLMM_INTR_WAKEUP_ENABLE_BIT;
-        }
+    /* Preserve an existing route. GpioClx supplies no wake-arm flag here. */
+    if (!enableLine) {
+        cfg &= ~UKE_TLMM_INTR_WAKEUP_ENABLE_BIT;
     }
 
     if (enableLine) {
@@ -246,6 +243,27 @@ uke_u32 UkeGpioBuildIntrCfgValue(
     }
 
     return cfg;
+}
+
+uke_u32 UkeGpioRestoreCtlValue(uke_u32 current, uke_u32 saved)
+{
+    uke_u32 mask = UKE_TLMM_CTL_PULL_MASK | UKE_TLMM_CTL_MUX_MASK |
+                   UKE_TLMM_CTL_DRV_MASK | UKE_TLMM_CTL_OE_BIT;
+    if ((current & UKE_TLMM_CTL_EGPIO_PRESENT) != 0U) {
+        mask |= UKE_TLMM_CTL_EGPIO_ENABLE;
+    }
+    return (current & ~mask) | (saved & mask);
+}
+
+uke_u32 UkeGpioRestoreIntrCfgValue(uke_u32 current, uke_u32 saved)
+{
+    const uke_u32 mask = UKE_TLMM_INTR_ENABLE_BIT | UKE_TLMM_INTR_POLARITY_BIT |
+                         UKE_TLMM_INTR_DET_MASK | UKE_TLMM_INTR_RAW_STATUS_BIT |
+                         UKE_TLMM_INTR_TARGET_MASK | UKE_TLMM_INTR_WAKEUP_ENABLE_BIT;
+    if ((current & UKE_TLMM_INTR_WAKEUP_PRESENT_BIT) == 0U) {
+        saved &= ~UKE_TLMM_INTR_WAKEUP_ENABLE_BIT;
+    }
+    return (current & ~mask) | (saved & mask);
 }
 
 uke_u32 UkeGpioMaskIntrCfgValue(uke_u32 oldCfg)

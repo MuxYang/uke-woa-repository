@@ -162,7 +162,7 @@ def main() -> int:
     shutil.copy2(sys_path, OUT_PKG / "uke_soc_arb.sys")
     shutil.copy2(ROOT / "inf/uke_soc_arb.inf", OUT_PKG / "uke_soc_arb.inf")
 
-    infverif = wdk_x64 / f"Tools/{sdk_ver}/x64/infverif.exe"
+    infverif = wdk_x64 / f"tools/{sdk_ver}/x64/infverif.exe"
     if infverif.is_file():
         run([str(infverif), "/v", str(OUT_PKG / "uke_soc_arb.inf")], env_a64, "InfVerif")
 

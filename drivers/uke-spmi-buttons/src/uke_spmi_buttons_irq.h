@@ -26,3 +26,21 @@ static inline int UkeSpmiButtonConfirm(UKE_SPMI_BUTTON_DEBOUNCE *state, unsigned
     state->Due = 0;
     return 1;
 }
+
+
+/* A key already down when input starts again belongs to the previous epoch.
+ * Read errors never count as a release. */
+static inline uke_u8 UkeSpmiButtonFilterHeld(uke_u8 *held, uke_u8 pressed, uke_u8 readable)
+{
+    *held &= (uke_u8)(pressed | (uke_u8)~readable);
+    return (uke_u8)(pressed & (uke_u8)~*held);
+}
+
+static inline uke_u64 UkeSpmiButtonNextSampleDelay(
+    int irqMode, uke_u64 due, uke_u64 now, uke_u64 fallbackInterval)
+{
+    if (!irqMode) {
+        return fallbackInterval;
+    }
+    return due == 0U ? 0U : (due > now ? due - now : 1U);
+}

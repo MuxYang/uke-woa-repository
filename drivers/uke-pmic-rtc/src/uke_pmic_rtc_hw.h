@@ -30,7 +30,15 @@ typedef int32_t  uke_i32;
 #define UKE_RTC_CTRL_ENABLE_BIT     0x80U
 #define UKE_RTC_REG_READ_DATA       0x48U
 
+/* Stock uke DTB rtc@6100: PMK8550 SID 0, alarm PID 0x62, IRQ bit 1.
+ * These offsets are the standard PMIC peripheral IRQ registers. */
+#define UKE_RTC_ALARM_PERIPH        0x62U
+#define UKE_RTC_ALARM_IRQ_BIT       (1U << 1)
+#define UKE_RTC_ALARM_IRQ_RT_STS    0x10U
+#define UKE_RTC_ALARM_IRQ_EN_SET    0x15U
+
 #define UKE_PMIC_RTC_STATUS_VERSION 1U
+#define UKE_PMIC_RTC_ALARM_STATUS_VERSION 1U
 
 #ifdef CTL_CODE
 #ifndef FILE_DEVICE_UNKNOWN
@@ -44,6 +52,8 @@ typedef int32_t  uke_i32;
 #endif
 #define IOCTL_UKE_RTC_GET_STATUS \
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x803U, METHOD_BUFFERED, FILE_READ_DATA)
+#define IOCTL_UKE_RTC_GET_ALARM_STATUS \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x804U, METHOD_BUFFERED, FILE_READ_DATA)
 #endif
 
 typedef struct _UKE_PMIC_RTC_STATUS {
@@ -58,6 +68,14 @@ typedef struct _UKE_PMIC_RTC_STATUS {
     uke_u32 RolloverRetries;
     uke_u32 ReadErrors;
 } UKE_PMIC_RTC_STATUS;
+
+typedef struct _UKE_PMIC_RTC_ALARM_STATUS {
+    uke_u32 Version;
+    uke_u32 AlarmApid;
+    uke_u32 AlarmOwner;
+    uke_u32 IrqAsserted;
+    uke_u32 IrqEnabled;
+} UKE_PMIC_RTC_ALARM_STATUS;
 
 typedef int (*UKE_RTC_READ_FN)(void *ctx, uke_u8 regOff, uke_u8 *outBuf, uke_u32 len);
 

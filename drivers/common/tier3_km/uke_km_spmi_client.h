@@ -18,28 +18,44 @@ typedef struct _UKE_SPMI_CLIENT_SESSION {
     BOOLEAN                   Connected;
 } UKE_SPMI_CLIENT_SESSION, *PUKE_SPMI_CLIENT_SESSION;
 
+static NTSTATUS UkeSpmiQueryIfComplete(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_reads_opt_(_Inexpressible_("varies")) PVOID Context
+)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Irp);
+    if (Context != NULL) {
+        KeSetEvent((PKEVENT)Context, IO_NO_INCREMENT, FALSE);
+    }
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
 static inline NTSTATUS UkeSpmiClientQueryInterface(
     _In_ PDEVICE_OBJECT TargetDev,
     _Out_ PUKE_SPMI_BUS_INTERFACE_V2 OutIf
 )
 {
     KEVENT event;
-    IO_STATUS_BLOCK iosb;
     PIRP irp;
     PIO_STACK_LOCATION sp;
     NTSTATUS status;
 
+    if (TargetDev == NULL || OutIf == NULL) {
+        return STATUS_INVALID_PARAMETER;
+    }
+
     RtlZeroMemory(OutIf, sizeof(*OutIf));
     KeInitializeEvent(&event, NotificationEvent, FALSE);
 
-    irp = IoBuildSynchronousFsdRequest(
-        IRP_MJ_PNP, TargetDev, NULL, 0U, NULL, &event, &iosb
-    );
+    irp = IoAllocateIrp(TargetDev->StackSize, FALSE);
     if (irp == NULL) {
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
     irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+    irp->IoStatus.Information = 0;
     sp = IoGetNextIrpStackLocation(irp);
     sp->MajorFunction = IRP_MJ_PNP;
     sp->MinorFunction = IRP_MN_QUERY_INTERFACE;
@@ -49,11 +65,13 @@ static inline NTSTATUS UkeSpmiClientQueryInterface(
     sp->Parameters.QueryInterface.Interface = &OutIf->InterfaceHeader;
     sp->Parameters.QueryInterface.InterfaceSpecificData = NULL;
 
+    IoSetCompletionRoutine(irp, UkeSpmiQueryIfComplete, &event, TRUE, TRUE, TRUE);
     status = IoCallDriver(TargetDev, irp);
     if (status == STATUS_PENDING) {
         KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, NULL);
-        status = iosb.Status;
+        status = irp->IoStatus.Status;
     }
+    IoFreeIrp(irp);
     return status;
 }
 
@@ -87,6 +105,9 @@ static inline NTSTATUS UkeSpmiClientConnect(
                 if (NT_SUCCESS(st) && Session->If.ReadBytes != NULL && Session->If.WriteBytes != NULL) {
                     Session->Connected = TRUE;
                     return STATUS_SUCCESS;
+                }
+                if (NT_SUCCESS(st) && Session->If.InterfaceHeader.InterfaceDereference != NULL) {
+                    Session->If.InterfaceHeader.InterfaceDereference(Session->If.InterfaceHeader.Context);
                 }
                 ObDereferenceObject(Session->FileObj);
                 RtlZeroMemory(Session, sizeof(*Session));

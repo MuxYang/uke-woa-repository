@@ -11,7 +11,7 @@ Host tests pass; PnP status 0 in the golden baseline.
 
 ## Limits
 
-RTC only; alarm/wake behavior depends on the PMIC configuration.
+`IOCTL_UKE_RTC_GET_ALARM_STATUS` reports APID, owner, IRQ assertion, and IRQ enable using read-only SPMI transactions. The stock Pad 7 DTB identifies PMK8550 SID 0, alarm peripheral `0x62`, IRQ bit 1. The driver needs verified alarm compare, enable and clear semantics, plus a Windows wake registration path, before it can program alarms.
 
 ## Build
 

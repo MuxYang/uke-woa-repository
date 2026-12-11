@@ -70,13 +70,26 @@ static void TestCmdDbParsing(void)
 typedef struct _MOCK_MMIO {
     uke_u32 Regs[0x1000];
     uke_u32 Kicks;
+    uke_u32 RejectedWrite;
+    uke_u32 EnableTrace[4];
+    uke_u32 EnableWrites;
 } MOCK_MMIO;
 
 static uke_u32 MockRead(void *ctx, uke_u32 off) { return ((MOCK_MMIO *)ctx)->Regs[off / 4U]; }
 static void MockWrite(void *ctx, uke_u32 off, uke_u32 val)
 {
     MOCK_MMIO *m = (MOCK_MMIO *)ctx;
+    const uke_u32 sleepEn = UKE_ARB_RSC_TCS_BASE +
+        UKE_ARB_RSC_SLEEP_TCS * UKE_ARB_RSC_TCS_STRIDE + UKE_ARB_RSC_TCS_CMD_EN;
+    const uke_u32 wakeEn = UKE_ARB_RSC_TCS_BASE +
+        UKE_ARB_RSC_WAKE_TCS * UKE_ARB_RSC_TCS_STRIDE + UKE_ARB_RSC_TCS_CMD_EN;
+    if (off == m->RejectedWrite && off != 0U) {
+        return;
+    }
     m->Regs[off / 4U] = val;
+    if ((off == sleepEn || off == wakeEn) && m->EnableWrites < 4U) {
+        m->EnableTrace[m->EnableWrites++] = off;
+    }
     /* Simulate RSC AMC trigger immediately setting IRQ_STATUS bit 3 */
     if (off == (UKE_ARB_RSC_TCS_BASE + (3U * UKE_ARB_RSC_TCS_STRIDE) + UKE_ARB_RSC_TCS_CTRL) &&
         val == (UKE_ARB_RSC_AMC_EN | UKE_ARB_RSC_AMC_TRIG)) {
@@ -143,10 +156,84 @@ static void TestRscQmpTcsr(void)
     CHECK(tcsr.Regs[0] == 0U, "TCSR3 released to 0");
 }
 
+static void TestSleepWakeProgramming(void)
+{
+    static MOCK_MMIO rsc;
+    UKE_ARB_MMIO_OPS ops = { &rsc, MockRead, MockWrite, MockDelay, MockBar };
+    UKE_ARB_SLEEP_TCS set = {0};
+    const uke_u32 sleepBase = UKE_ARB_RSC_TCS_BASE + UKE_ARB_RSC_SLEEP_TCS * UKE_ARB_RSC_TCS_STRIDE;
+    const uke_u32 wakeBase = UKE_ARB_RSC_TCS_BASE + UKE_ARB_RSC_WAKE_TCS * UKE_ARB_RSC_TCS_STRIDE;
+    const uke_u32 sleepEn = sleepBase + UKE_ARB_RSC_TCS_CMD_EN;
+    const uke_u32 wakeEn = wakeBase + UKE_ARB_RSC_TCS_CMD_EN;
+    UKE_RPMH_CMD sleep[] = { {0x31000U, 1U}, {0x31010U, 2U} };
+    UKE_RPMH_CMD wake[] = { {0x31000U, 3U}, {0x31010U, 4U} };
+
+    CHECK(UkeArbRscProgramSleepSet(&ops, &set, sleep, wake, 2U) == UKE_STATUS_NOT_SUPPORTED,
+          "unrecognized RSC version rejected");
+    rsc.Regs[UKE_ARB_RSC_DRV_ID / 4U] = 0x00030200U;
+    rsc.Regs[(sleepBase + UKE_ARB_RSC_TCS_STATUS) / 4U] = 1U;
+    rsc.Regs[(wakeBase + UKE_ARB_RSC_TCS_STATUS) / 4U] = 1U;
+    CHECK(UkeArbRscProgramSleepSet(&ops, &set, sleep, wake, 0U) == UKE_STATUS_INVALID_PARAM,
+          "empty set rejected");
+    CHECK(UkeArbRscProgramSleepSet(&ops, &set, sleep, wake, 17U) == UKE_STATUS_INVALID_PARAM,
+          "oversized set rejected");
+    rsc.Regs[sleepEn / 4U] = 8U;
+    CHECK(UkeArbRscProgramSleepSet(&ops, &set, sleep, wake, 2U) == UKE_STATUS_BUSY &&
+          rsc.Regs[sleepEn / 4U] == 8U && rsc.EnableWrites == 0U, "firmware-owned slot untouched");
+    rsc.Regs[sleepEn / 4U] = 0U;
+    CHECK(UkeArbRscProgramSleepSet(&ops, &set, sleep, wake, 2U) == UKE_STATUS_OK, "sleep/wake committed");
+    CHECK(rsc.EnableWrites == 2U && rsc.EnableTrace[0] == wakeEn && rsc.EnableTrace[1] == sleepEn,
+          "wake published before sleep");
+    CHECK(set.SleepMask == 3U && set.WakeMask == 3U, "command mask covers both commands");
+    CHECK(rsc.Regs[(sleepBase + UKE_ARB_RSC_CMD_MSGID) / 4U] == UKE_ARB_RSC_MSGID_WRITE &&
+          rsc.Regs[(sleepBase + UKE_ARB_RSC_CMD_DATA + UKE_ARB_RSC_CMD_STRIDE) / 4U] == 2U &&
+          rsc.Regs[(wakeBase + UKE_ARB_RSC_CMD_DATA + UKE_ARB_RSC_CMD_STRIDE) / 4U] == 4U,
+          "non-AMC message ID and distinct sleep/wake payloads");
+    CHECK(rsc.Regs[(sleepBase + UKE_ARB_RSC_TCS_CTRL) / 4U] == 0U &&
+          rsc.Regs[(wakeBase + UKE_ARB_RSC_TCS_CTRL) / 4U] == 0U &&
+          rsc.Regs[UKE_ARB_RSC_IRQ_STATUS / 4U] == 0U, "no software trigger");
+    CHECK(UkeArbRscClearSleepSet(&ops, &set) == UKE_STATUS_OK &&
+          rsc.EnableTrace[2] == sleepEn && rsc.EnableTrace[3] == wakeEn &&
+          set.SleepMask == 0U && set.WakeMask == 0U, "sleep disabled before wake");
+    CHECK(UkeArbRscClearSleepSet(&ops, &set) == UKE_STATUS_OK, "clear is idempotent");
+
+    rsc.RejectedWrite = sleepEn;
+    CHECK(UkeArbRscProgramSleepSet(&ops, &set, sleep, wake, 2U) == UKE_STATUS_HW_FAULT &&
+          set.SleepMask == 0U && set.WakeMask == 0U && rsc.Regs[wakeEn / 4U] == 0U,
+          "sleep mask readback fault rolls back both slots");
+    rsc.RejectedWrite = sleepBase + UKE_ARB_RSC_CMD_DATA;
+    sleep[0].Data = 5U;
+    CHECK(UkeArbRscProgramSleepSet(&ops, &set, sleep, wake, 2U) == UKE_STATUS_HW_FAULT &&
+          rsc.Regs[wakeEn / 4U] == 0U && rsc.Regs[sleepEn / 4U] == 0U,
+          "payload readback failure never publishes a partial batch");
+}
+
+static void TestRetainedVotes(void)
+{
+    UKE_RPMH_AGG agg = {0};
+    UKE_RPMH_CMD cmds[UKE_RPMH_MAX_ARC_RAILS];
+    UKE_RPMH_ARC_STATE *xo = &agg.Arc[0];
+
+    CHECK(UkeArbBuildRetainedVotes(&agg, cmds) == 0U, "unconfirmed hardware votes omitted");
+    xo->Resolved = 1U;
+    xo->CmdDbAddr = 0x31000U;
+    xo->AuxLevelCount = 2U;
+    xo->AuxVlvlLut[1] = 0x80U;
+    CHECK(UkeArbBuildRetainedVotes(&agg, cmds) == 0U, "no vote merely from a binding");
+    xo->HwVlvl = 0x80U;
+    xo->HwHlvl = 1U;
+    CHECK(UkeArbBuildRetainedVotes(&agg, cmds) == 1U &&
+          cmds[0].Addr == 0x31000U && cmds[0].Data == 1U, "mirror confirmed XO active vote");
+    xo->HwHlvl = 2U;
+    CHECK(UkeArbBuildRetainedVotes(&agg, cmds) == 0U, "reject out-of-range hardware level");
+}
+
 int main(void)
 {
     TestCmdDbParsing();
     TestRscQmpTcsr();
+    TestSleepWakeProgramming();
+    TestRetainedVotes();
     printf("UKE_SOC_ARB_HOST_TEST=%s (pass=%d fail=%d)\n",
            (g_fail == 0) ? "PASS" : "FAIL", g_pass, g_fail);
     return (g_fail == 0) ? 0 : 1;

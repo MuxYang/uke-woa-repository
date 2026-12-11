@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 from pathlib import Path
+import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import struct
 import subprocess
 
 ROOT = Path(__file__).resolve().parent
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--no-catalog", action="store_true", help="Check signability without generating a catalog")
+args = parser.parse_args()
 VC = Path(os.environ.get("UKE_MSVC_DIR", ""))
 if not VC.is_dir():
     raise SystemExit("UKE_MSVC_DIR must point to the MSVC toolset directory")
@@ -137,26 +142,34 @@ pkg_sys = OUT_PKG / "uke_ppm_pep.sys"
 pkg_inf = OUT_PKG / "uke_ppm_pep.inf"
 shutil.copy2(sys_out, pkg_sys)
 shutil.copy2(ROOT / "uke_ppm_pep.inf", pkg_inf)
+driver_ver = re.search(r"^DriverVer\s*=\s*[^,\r\n]+,\s*(\d+\.\d+\.\d+\.\d+)\s*$",
+                       pkg_inf.read_text(encoding="utf-8"), re.IGNORECASE | re.MULTILINE)
+if driver_ver is None:
+    raise SystemExit("Invalid DriverVer in packaged INF")
 
 infverif = WDK_X64 / f"tools/{VERSION}/x64/infverif.exe"
 run_step([str(infverif), "/v", str(pkg_inf)], OUT_PKG, os.environ.copy(), OUT_PKG / "infverif.log")
 
 inf2cat = WDK_X64 / f"bin/{VERSION}/x86/Inf2Cat.exe"
-run_step([str(inf2cat), f"/driver:{OUT_PKG}", "/os:10_VB_ARM64"], OUT_PKG, os.environ.copy(), OUT_PKG / "inf2cat.log")
+catalog_args = ["/nocat"] if args.no_catalog else []
+run_step([str(inf2cat), f"/driver:{OUT_PKG}", "/os:10_VB_ARM64", *catalog_args],
+         OUT_PKG, os.environ.copy(), OUT_PKG / "inf2cat.log")
 pkg_cat = OUT_PKG / "uke_ppm_pep.cat"
-assert pkg_cat.exists(), "Inf2Cat did not produce uke_ppm_pep.cat"
+if not args.no_catalog:
+    assert pkg_cat.stat().st_size > 0, "Inf2Cat did not produce a non-empty uke_ppm_pep.cat"
 
 manifest = {
     "driver": "uke_ppm_pep",
-    "version": "1.0.0.3",
+    "version": driver_ver[1],
     "x64_unit_test_passed": True,
     "x64_unit_test_output": test_out,
     "pe": pe_info,
     "sys_bytes": pkg_sys.stat().st_size,
     "sys_sha256": sha256_file(pkg_sys),
     "inf_sha256": sha256_file(pkg_inf),
-    "cat_bytes": pkg_cat.stat().st_size,
-    "cat_sha256": sha256_file(pkg_cat),
+    "catalog_generated": not args.no_catalog,
 }
+if not args.no_catalog:
+    manifest.update(cat_bytes=pkg_cat.stat().st_size, cat_sha256=sha256_file(pkg_cat))
 (OUT / "build-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 print(json.dumps(manifest, indent=2))

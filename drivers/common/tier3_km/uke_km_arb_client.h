@@ -29,13 +29,26 @@ typedef struct _UKE_ARB_CLIENT_SESSION {
     BOOLEAN               Connected;
 } UKE_ARB_CLIENT_SESSION, *PUKE_ARB_CLIENT_SESSION;
 
+static NTSTATUS UkeArbQueryIfComplete(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_reads_opt_(_Inexpressible_("varies")) PVOID Context
+)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Irp);
+    if (Context != NULL) {
+        KeSetEvent((PKEVENT)Context, IO_NO_INCREMENT, FALSE);
+    }
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
 static inline NTSTATUS UkeArbClientQueryInterface(
     _In_ PDEVICE_OBJECT TargetDev,
     _Out_ PUKE_SOC_ARB_INTERFACE OutIf
 )
 {
     KEVENT event;
-    IO_STATUS_BLOCK iosb;
     PIRP irp;
     PIO_STACK_LOCATION sp;
     NTSTATUS status;
@@ -47,20 +60,13 @@ static inline NTSTATUS UkeArbClientQueryInterface(
     RtlZeroMemory(OutIf, sizeof(*OutIf));
     KeInitializeEvent(&event, NotificationEvent, FALSE);
 
-    irp = IoBuildSynchronousFsdRequest(
-        IRP_MJ_PNP,
-        TargetDev,
-        NULL,
-        0U,
-        NULL,
-        &event,
-        &iosb
-    );
+    irp = IoAllocateIrp(TargetDev->StackSize, FALSE);
     if (irp == NULL) {
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
     irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
+    irp->IoStatus.Information = 0;
     sp = IoGetNextIrpStackLocation(irp);
     sp->MajorFunction = IRP_MJ_PNP;
     sp->MinorFunction = IRP_MN_QUERY_INTERFACE;
@@ -70,11 +76,13 @@ static inline NTSTATUS UkeArbClientQueryInterface(
     sp->Parameters.QueryInterface.Interface = &OutIf->InterfaceHeader;
     sp->Parameters.QueryInterface.InterfaceSpecificData = NULL;
 
+    IoSetCompletionRoutine(irp, UkeArbQueryIfComplete, &event, TRUE, TRUE, TRUE);
     status = IoCallDriver(TargetDev, irp);
     if (status == STATUS_PENDING) {
         KeWaitForSingleObject(&event, Executive, KernelMode, FALSE, NULL);
-        status = iosb.Status;
+        status = irp->IoStatus.Status;
     }
+    IoFreeIrp(irp);
     return status;
 }
 
@@ -120,6 +128,9 @@ static inline NTSTATUS UkeArbClientConnect(
 
     status = UkeArbClientQueryInterface(Session->TargetDevObj, &Session->If);
     if (!NT_SUCCESS(status) || Session->If.RegisterClient == NULL) {
+        if (NT_SUCCESS(status) && Session->If.InterfaceHeader.InterfaceDereference != NULL) {
+            Session->If.InterfaceHeader.InterfaceDereference(Session->If.InterfaceHeader.Context);
+        }
         ObDereferenceObject(Session->FileObj);
         RtlZeroMemory(Session, sizeof(*Session));
         return STATUS_DEVICE_NOT_READY;

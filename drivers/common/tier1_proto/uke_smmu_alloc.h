@@ -113,6 +113,7 @@ typedef struct _UKE_SMMU_ALLOC {
     uke_u32             DisplayHandoffCb;
     uke_u32             NextHandleId;
     uke_u8              CbReservedHw[UKE_SMMU_MAX_CBS]; /* Boot/UEFI/external CBs */
+    uke_u8              CbExternalOwned[UKE_SMMU_MAX_CBS]; /* Adopted UEFI CBs; never torn down */
     uke_u8              CbQuarantined[UKE_SMMU_MAX_CBS];
     uke_u8              CbRefCount[UKE_SMMU_MAX_CBS];
     uke_u8              SmrRefCount[UKE_SMMU_MAX_SMRS];

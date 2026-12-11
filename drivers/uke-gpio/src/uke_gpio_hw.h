@@ -141,6 +141,9 @@ uke_u32 UkeGpioBuildIntrCfgValue(
     uke_u8  enableLine
 );
 
+uke_u32 UkeGpioRestoreCtlValue(uke_u32 current, uke_u32 saved);
+uke_u32 UkeGpioRestoreIntrCfgValue(uke_u32 current, uke_u32 saved);
+
 uke_u32 UkeGpioMaskIntrCfgValue(uke_u32 oldCfg);
 
 uke_u32 UkeGpioUnmaskIntrCfgValue(

@@ -10,7 +10,7 @@ Class       = System
 ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider    = %ManufacturerName%
 CatalogFile = uke_soc_arb.cat
-DriverVer   = 12/04/2026,1.0.0.0
+DriverVer   = 12/09/2026,1.0.0.2
 PnpLockdown = 1
 
 [DestinationDirs]
@@ -51,6 +51,10 @@ StartType      = 1 ; SERVICE_SYSTEM_START (must initialize before StartType=3 RO
 ErrorControl   = 1
 ServiceBinary  = %13%\uke_soc_arb.sys
 LoadOrderGroup = System Bus Extender
+AddReg         = UkeSocArb_Service_AddReg
+
+[UkeSocArb_Service_AddReg]
+HKR,Parameters,EnableSleepSetVotes,0x00010003,0
 
 [UkeSocArb_Inst.NT.Wdf]
 KmdfService = uke_soc_arb, UkeSocArb_WdfSect

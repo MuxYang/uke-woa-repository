@@ -19,7 +19,12 @@ DEFINE_GUID(
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801U, METHOD_BUFFERED, FILE_READ_DATA)
 
 #define UKE_TSENS_POLL_INTERVAL_MS  1000U
+#define UKE_TSENS_POLL_DISPLAY_OFF_MS 10000U
 #define UKE_TSENS_REG_MAX_CHARS     191U
+
+static const GUID kConsoleDisplayState = {
+    0x6fe69556u, 0x704au, 0x47a0u, {0x8fu, 0x24u, 0xc2u, 0x8du, 0x93u, 0x6fu, 0xdau, 0x47u}
+};
 
 typedef struct _UKE_TSENS_CTRL_MAP {
     PUCHAR  TmVa;
@@ -35,6 +40,8 @@ typedef struct _UKE_TSENS_CTX {
     WDFWAITLOCK         DataLock;
     WDFTIMER            PollTimer;
     WDFWORKITEM         PollWorkItem;
+    PVOID               DisplayRegistration;
+    BOOLEAN             DisplayOff;
     volatile LONG       PollingActive;
 
     UKE_TSENS_CTRL_MAP  Ctrls[UKE_TSENS_CTRL_COUNT];
@@ -100,11 +107,19 @@ static VOID UkeTsensWriteParamList(
 
     RtlInitUnicodeString(&paramsSubkey, L"Parameters");
     InitializeObjectAttributes(&oaParams, &paramsSubkey, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, svcKey, NULL);
-    if (NT_SUCCESS(ZwCreateKey(&paramsKey, KEY_SET_VALUE, &oaParams, 0, NULL, REG_OPTION_NON_VOLATILE, NULL))) {
-        for (i = 0U; i < Count; ++i) {
-            ULONG val = Entries[i].Value;
-            RtlInitUnicodeString(&uValName, Entries[i].Name);
-            (void)ZwSetValueKey(paramsKey, &uValName, 0, REG_DWORD, &val, (ULONG)sizeof(val));
+    if (NT_SUCCESS(ZwCreateKey(&paramsKey, KEY_CREATE_SUB_KEY | KEY_SET_VALUE, &oaParams, 0, NULL, REG_OPTION_NON_VOLATILE, NULL))) {
+        HANDLE diagKey = NULL;
+        UNICODE_STRING diagSubkey;
+        OBJECT_ATTRIBUTES oaDiag;
+        RtlInitUnicodeString(&diagSubkey, L"Diag");
+        InitializeObjectAttributes(&oaDiag, &diagSubkey, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, paramsKey, NULL);
+        if (NT_SUCCESS(ZwCreateKey(&diagKey, KEY_SET_VALUE, &oaDiag, 0, NULL, REG_OPTION_VOLATILE, NULL))) {
+            for (i = 0U; i < Count; ++i) {
+                ULONG val = Entries[i].Value;
+                RtlInitUnicodeString(&uValName, Entries[i].Name);
+                (void)ZwSetValueKey(diagKey, &uValName, 0, REG_DWORD, &val, (ULONG)sizeof(val));
+            }
+            ZwClose(diagKey);
         }
         ZwClose(paramsKey);
     }
@@ -224,7 +239,12 @@ static VOID EvtIoDeviceControl(
 
         WdfWaitLockAcquire(ctx->DataLock, NULL);
         UkeTsensSampleAllLocked(ctx);
-        maxMilliC = (ctx->Snapshot.ValidCount > 0U) ? ctx->Snapshot.MaxTempMilliC : 25000;
+        if (ctx->Snapshot.ValidCount == 0U) {
+            WdfWaitLockRelease(ctx->DataLock);
+            status = STATUS_DEVICE_DATA_ERROR;
+            break;
+        }
+        maxMilliC = ctx->Snapshot.MaxTempMilliC;
         WdfWaitLockRelease(ctx->DataLock);
 
         *outTemp = UkeTsensMilliCToDeciKelvin(maxMilliC);
@@ -258,6 +278,33 @@ static VOID EvtIoDeviceControl(
     }
 
     WdfRequestCompleteWithInformation(Request, status, info);
+}
+
+static VOID UkeTsensArmPoll(PUKE_TSENS_CTX Ctx)
+{
+    ULONG delay = Ctx->DisplayOff ? UKE_TSENS_POLL_DISPLAY_OFF_MS : UKE_TSENS_POLL_INTERVAL_MS;
+    (void)WdfTimerStart(Ctx->PollTimer, WDF_REL_TIMEOUT_IN_MS(delay));
+}
+
+static NTSTATUS UkeTsensDisplayChanged(LPCGUID Guid, PVOID Value, ULONG Length, PVOID Context)
+{
+    PUKE_TSENS_CTX ctx = Context;
+    BOOLEAN off;
+
+    UNREFERENCED_PARAMETER(Guid);
+    if (Value == NULL || Length < sizeof(ULONG)) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    off = (*(const ULONG *)Value == 0U);
+    WdfWaitLockAcquire(ctx->DataLock, NULL);
+    if (ctx->DisplayOff != off) {
+        ctx->DisplayOff = off;
+        if (ctx->PollingActive) {
+            UkeTsensArmPoll(ctx);
+        }
+    }
+    WdfWaitLockRelease(ctx->DataLock);
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS EvtDevicePrepareHardware(
@@ -339,7 +386,13 @@ static NTSTATUS EvtDeviceReleaseHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIS
     PUKE_TSENS_CTX ctx = UkeTsensGetCtx(Device);
     UNREFERENCED_PARAMETER(ResourcesTranslated);
 
+    if (ctx->DisplayRegistration != NULL) {
+        (void)PoUnregisterPowerSettingCallback(ctx->DisplayRegistration);
+        ctx->DisplayRegistration = NULL;
+    }
+    WdfWaitLockAcquire(ctx->DataLock, NULL);
     InterlockedExchange(&ctx->PollingActive, 0L);
+    WdfWaitLockRelease(ctx->DataLock);
     if (ctx->PollTimer != NULL) {
         (VOID)WdfTimerStop(ctx->PollTimer, TRUE);
     }
@@ -358,14 +411,18 @@ static NTSTATUS EvtDeviceD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_ST
     PUKE_TSENS_CTX ctx = UkeTsensGetCtx(Device);
     UNREFERENCED_PARAMETER(PreviousState);
 
+    if (ctx->DisplayRegistration == NULL) {
+        (void)PoRegisterPowerSettingCallback(WdfDeviceWdmGetDeviceObject(Device),
+            &kConsoleDisplayState, UkeTsensDisplayChanged, ctx, &ctx->DisplayRegistration);
+    }
     WdfWaitLockAcquire(ctx->DataLock, NULL);
     UkeTsensSampleAllLocked(ctx);
     ctx->DiagStep = 3U;
+    InterlockedExchange(&ctx->PollingActive, 1L);
+    UkeTsensArmPoll(ctx);
     WdfWaitLockRelease(ctx->DataLock);
 
     UkeTsensPublishTelemetry(ctx);
-    InterlockedExchange(&ctx->PollingActive, 1L);
-    (VOID)WdfTimerStart(ctx->PollTimer, WDF_REL_TIMEOUT_IN_MS(UKE_TSENS_POLL_INTERVAL_MS));
     return STATUS_SUCCESS;
 }
 
@@ -374,7 +431,9 @@ static NTSTATUS EvtDeviceD0Exit(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STA
     PUKE_TSENS_CTX ctx = UkeTsensGetCtx(Device);
     UNREFERENCED_PARAMETER(TargetState);
 
+    WdfWaitLockAcquire(ctx->DataLock, NULL);
     InterlockedExchange(&ctx->PollingActive, 0L);
+    WdfWaitLockRelease(ctx->DataLock);
     if (ctx->PollTimer != NULL) {
         (VOID)WdfTimerStop(ctx->PollTimer, TRUE);
     }
@@ -412,6 +471,7 @@ static VOID EvtPollWorkItem(_In_ WDFWORKITEM WorkItem)
     }
     UkeTsensSampleAllLocked(ctx);
     pc = ctx->PollCount;
+    UkeTsensArmPoll(ctx);
     WdfWaitLockRelease(ctx->DataLock);
 
     if (pc == 2ULL || (pc % 10ULL) == 0ULL) {
@@ -459,7 +519,7 @@ static NTSTATUS EvtDriverDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INI
         return status;
     }
 
-    WDF_TIMER_CONFIG_INIT_PERIODIC(&timerCfg, EvtPollTimer, UKE_TSENS_POLL_INTERVAL_MS);
+    WDF_TIMER_CONFIG_INIT(&timerCfg, EvtPollTimer);
     timerCfg.AutomaticSerialization = FALSE;
     WDF_OBJECT_ATTRIBUTES_INIT(&attrs);
     attrs.ParentObject = device;

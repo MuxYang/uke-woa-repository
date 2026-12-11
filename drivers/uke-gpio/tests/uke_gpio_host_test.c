@@ -110,7 +110,7 @@ static void test_intr_encoding(void)
     uke_u32 cfg;
     uke_u32 masked;
 
-    /* Edge falling with wakeup present bit set -> det=2, polarity=1, target=3, wakeup_en=1 */
+    /* Capability alone does not arm wake: det=2, polarity=1, target=3. */
     cfg = UkeGpioBuildIntrCfgValue(
         UKE_TLMM_INTR_WAKEUP_PRESENT_BIT,
         UKE_TRIG_EDGE,
@@ -120,7 +120,7 @@ static void test_intr_encoding(void)
     assert((cfg & UKE_TLMM_INTR_POLARITY_BIT) != 0U);
     assert(((cfg & UKE_TLMM_INTR_DET_MASK) >> UKE_TLMM_INTR_DET_SHIFT) == UKE_TLMM_INTR_DET_FALLING);
     assert(((cfg & UKE_TLMM_INTR_TARGET_MASK) >> UKE_TLMM_INTR_TARGET_SHIFT) == UKE_TLMM_INTR_TARGET_KPSS);
-    assert((cfg & UKE_TLMM_INTR_WAKEUP_ENABLE_BIT) != 0U);
+    assert((cfg & UKE_TLMM_INTR_WAKEUP_ENABLE_BIT) == 0U);
     assert((cfg & UKE_TLMM_INTR_RAW_STATUS_BIT) != 0U);
     assert((cfg & UKE_TLMM_INTR_ENABLE_BIT) != 0U);
 
@@ -147,11 +147,34 @@ static void test_intr_encoding(void)
     assert(((cfg & UKE_TLMM_INTR_DET_MASK) >> UKE_TLMM_INTR_DET_SHIFT) == UKE_TLMM_INTR_DET_DUAL_EDGE);
 }
 
+static void test_restore_context(void)
+{
+    const uke_u32 vendor = 1U << 31U;
+    const uke_u32 armed = UKE_TLMM_INTR_WAKEUP_PRESENT_BIT | UKE_TLMM_INTR_WAKEUP_ENABLE_BIT;
+    uke_u32 cfg = UkeGpioBuildIntrCfgValue(armed, UKE_TRIG_EDGE, UKE_POL_BOTH, 1U);
+    uke_u32 masked = UkeGpioMaskIntrCfgValue(cfg);
+
+    assert(UkeGpioRestoreIntrCfgValue(vendor | UKE_TLMM_INTR_WAKEUP_PRESENT_BIT, cfg) == (vendor | cfg));
+    assert(UkeGpioRestoreIntrCfgValue(vendor | UKE_TLMM_INTR_WAKEUP_PRESENT_BIT, masked) ==
+           (vendor | masked));
+    assert(UkeGpioRestoreIntrCfgValue(0U, cfg) == (cfg & ~armed));
+    assert(UkeGpioRestoreIntrCfgValue(cfg, cfg) == cfg);
+    assert((UkeGpioMaskIntrCfgValue(cfg) & UKE_TLMM_INTR_WAKEUP_ENABLE_BIT) != 0U);
+    assert((UkeGpioUnmaskIntrCfgValue(masked, UKE_TRIG_EDGE, UKE_POL_BOTH) &
+            UKE_TLMM_INTR_WAKEUP_ENABLE_BIT) != 0U);
+    assert(UkeGpioRestoreCtlValue(vendor, UKE_TLMM_CTL_OE_BIT | UKE_TLMM_PULL_UP) ==
+           (vendor | UKE_TLMM_CTL_OE_BIT | UKE_TLMM_PULL_UP));
+    assert(UkeGpioRestoreCtlValue(vendor, UKE_TLMM_CTL_EGPIO_ENABLE) == vendor);
+    assert(UkeGpioRestoreCtlValue(vendor | UKE_TLMM_CTL_EGPIO_PRESENT, UKE_TLMM_CTL_EGPIO_ENABLE) ==
+           (vendor | UKE_TLMM_CTL_EGPIO_PRESENT | UKE_TLMM_CTL_EGPIO_ENABLE));
+}
+
 int main(void)
 {
     test_window_and_banks();
     test_ctl_encoding();
     test_intr_encoding();
+    test_restore_context();
     printf("UKE GPIO TLMM register encoding unit tests PASSED.\n");
     return 0;
 }

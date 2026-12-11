@@ -311,9 +311,10 @@ TestScanAndFindOwnerPreference(void)
     ASSERT_EQ_U32(UkeSpmiReadCoreId(&bus), 0x70010000U);
     ASSERT_EQ_U32(UkeSpmiScanApids(&bus), UKE_SPMI_OK);
 
+    /* SM7675 hardware quirk: return the first valid APID match (not a later shadow entry). */
     ASSERT_EQ_U32(UkeSpmiFindApid(&bus, 0U, 0x13U, &apid, &owner), UKE_SPMI_OK);
-    ASSERT_EQ_U32(apid, 105U);
-    ASSERT_EQ_U32(owner, 0U);
+    ASSERT_EQ_U32(apid, 42U);
+    ASSERT_EQ_U32(owner, 2U);
 
     ASSERT_EQ_U32(UkeSpmiFindApid(&bus, 1U, 0x8DU, &apid, &owner), UKE_SPMI_OK);
     ASSERT_EQ_U32(apid, 312U);
@@ -677,9 +678,28 @@ TestV7SafetyAndSentinelGuards(void)
     ASSERT_EQ_U32(hw.DelayTotalUs, 0U);
 }
 
+static void TestResumeAndIrqScheduling(void)
+{
+    uke_u8 held = UKE_BTN_BIT_POWER;
+
+    ASSERT_EQ_U32(UkeSpmiButtonFilterHeld(&held, UKE_BTN_BIT_POWER, UKE_BTN_MASK_ALL), 0U);
+    ASSERT_EQ_U32(UkeSpmiButtonFilterHeld(&held, 0U, UKE_BTN_BIT_VOL_UP), 0U);
+    ASSERT_EQ_U32(held, UKE_BTN_BIT_POWER);
+    ASSERT_EQ_U32(UkeSpmiButtonFilterHeld(&held, UKE_BTN_BIT_VOL_UP, UKE_BTN_MASK_ALL), UKE_BTN_BIT_VOL_UP);
+    ASSERT_EQ_U32(held, 0U);
+    ASSERT_EQ_U32(UkeSpmiButtonFilterHeld(&held, UKE_BTN_BIT_POWER, UKE_BTN_MASK_ALL), UKE_BTN_BIT_POWER);
+
+    ASSERT_EQ_U32(UkeSpmiButtonNextSampleDelay(1, 0, 100, 200000), 0);
+    ASSERT_EQ_U32(UkeSpmiButtonNextSampleDelay(1, 130, 100, 200000), 30);
+    ASSERT_EQ_U32(UkeSpmiButtonNextSampleDelay(1, 100, 100, 200000), 1);
+    ASSERT_EQ_U32(UkeSpmiButtonNextSampleDelay(1, 99, 100, 200000), 1);
+    ASSERT_EQ_U32(UkeSpmiButtonNextSampleDelay(0, 130, 100, 200000), 200000);
+}
+
 int
 main(void)
 {
+    TestResumeAndIrqScheduling();
     TestPpidAndCmdEncoding();
     TestBusInitValidation();
     TestScanAndFindOwnerPreference();

@@ -48,6 +48,7 @@ typedef struct _UKE_QTEE_TA_SLOT {
 typedef struct _UKE_QTEE_DEV_CTX {
     WDFDEVICE        Device;
     KMUTEX           SmcLock;
+    EX_RUNDOWN_REF   HwRundown;
 
     /* Physically contiguous DMA buffers for SMCInvoke wire & TA loading */
     UINT8           *WireInVa;
@@ -109,9 +110,12 @@ static VOID UkeQteeWriteDiagDword(_In_z_ PCWSTR Name, _In_ ULONG Val)
     OBJECT_ATTRIBUTES oa;
     HANDLE hKey = NULL;
 
-    RtlInitUnicodeString(&keyPath, L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\uke_qtee\\Parameters");
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL) {
+        return;
+    }
+    RtlInitUnicodeString(&keyPath, L"\\Registry\\Machine\\SYSTEM\\CurrentControlSet\\Services\\uke_qtee\\Parameters\\Diag");
     InitializeObjectAttributes(&oa, &keyPath, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
-    if (NT_SUCCESS(ZwCreateKey(&hKey, KEY_SET_VALUE, &oa, 0U, NULL, REG_OPTION_NON_VOLATILE, NULL))) {
+    if (NT_SUCCESS(ZwCreateKey(&hKey, KEY_SET_VALUE, &oa, 0U, NULL, REG_OPTION_VOLATILE, NULL))) {
         RtlInitUnicodeString(&valName, Name);
         (VOID)ZwSetValueKey(hKey, &valName, 0U, REG_DWORD, &Val, sizeof(Val));
         ZwClose(hKey);
@@ -1094,8 +1098,11 @@ static NTSTATUS UkeQteeEnsureTaLoadedLocked(
         st = UkeQteeReadTaFile(AppName, Ctx->TaElfVa, UKE_QTEE_TA_ELF_MAX, &elfBytes);
         UkeQteeWriteDiagDword(L"ReadTaFileStatus", (ULONG)st);
         UkeQteeWriteDiagDword(L"ReadTaFileBytes", elfBytes);
-        if (!NT_SUCCESS(st) || elfBytes < 64U) {
+        if (!NT_SUCCESS(st)) {
             return st;
+        }
+        if (elfBytes < 64U) {
+            return STATUS_INVALID_IMAGE_FORMAT;
         }
         appArch = (Ctx->TaElfVa[4] == 2U) ? 2U : 1U;
         Ctx->TaElfActiveBytes = (UINT64)((elfBytes + 0xFFFU) & ~0xFFFU);
@@ -1237,9 +1244,13 @@ static NTSTATUS QteeIfEnsureTaLoaded(_In_ PVOID Context, _In_z_ const char *AppN
     if (ctx == NULL || AppName == NULL || KeGetCurrentIrql() != PASSIVE_LEVEL) {
         return STATUS_INVALID_PARAMETER;
     }
+    if (!ExAcquireRundownProtection(&ctx->HwRundown)) {
+        return STATUS_DEVICE_NOT_READY;
+    }
     KeWaitForSingleObject(&ctx->SmcLock, Executive, KernelMode, FALSE, NULL);
     st = UkeQteeEnsureTaLoadedLocked(ctx, AppName, &slot);
     KeReleaseMutex(&ctx->SmcLock, FALSE);
+    ExReleaseRundownProtection(&ctx->HwRundown);
     return st;
 }
 
@@ -1260,9 +1271,13 @@ static NTSTATUS QteeIfSendTaCmd(
     if (ctx == NULL || AppName == NULL || KeGetCurrentIrql() != PASSIVE_LEVEL) {
         return STATUS_INVALID_PARAMETER;
     }
+    if (!ExAcquireRundownProtection(&ctx->HwRundown)) {
+        return STATUS_DEVICE_NOT_READY;
+    }
     KeWaitForSingleObject(&ctx->SmcLock, Executive, KernelMode, FALSE, NULL);
     st = UkeQteeSendTaCmdLocked(ctx, AppName, ReqBuf, ReqLen, RspBuf, RspCap, OutRspLen, OutTzResult);
     KeReleaseMutex(&ctx->SmcLock, FALSE);
+    ExReleaseRundownProtection(&ctx->HwRundown);
     return st;
 }
 
@@ -1307,9 +1322,13 @@ static NTSTATUS QteeIfGetStatus(_In_ PVOID Context, _Out_ UKE_QTEE_STATUS_INFO *
     if (ctx == NULL || OutStatus == NULL || KeGetCurrentIrql() != PASSIVE_LEVEL) {
         return STATUS_INVALID_PARAMETER;
     }
+    if (!ExAcquireRundownProtection(&ctx->HwRundown)) {
+        return STATUS_DEVICE_NOT_READY;
+    }
     KeWaitForSingleObject(&ctx->SmcLock, Executive, KernelMode, FALSE, NULL);
     QteeFillStatusLocked(ctx, OutStatus);
     KeReleaseMutex(&ctx->SmcLock, FALSE);
+    ExReleaseRundownProtection(&ctx->HwRundown);
     return STATUS_SUCCESS;
 }
 
@@ -1346,6 +1365,11 @@ static VOID EvtIoDeviceControl(
 
     UNREFERENCED_PARAMETER(InputBufferLength);
     UNREFERENCED_PARAMETER(OutputBufferLength);
+
+    if (!ExAcquireRundownProtection(&ctx->HwRundown)) {
+        WdfRequestCompleteWithInformation(Request, STATUS_DEVICE_NOT_READY, 0);
+        return;
+    }
 
     if (IoControlCode == IOCTL_UKE_QTEE_GET_STATUS) {
         UKE_QTEE_STATUS_INFO *outBuf = NULL;
@@ -1422,6 +1446,7 @@ static VOID EvtIoDeviceControl(
         }
     }
 
+    ExReleaseRundownProtection(&ctx->HwRundown);
     WdfRequestCompleteWithInformation(Request, st, bytesOut);
 }
 
@@ -1456,6 +1481,7 @@ static NTSTATUS EvtPrepareHardware(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     RtlZeroMemory(ctx->MemFs, sizeof(UKE_QTEE_MEMFS));
+    ExReInitializeRundownProtection(&ctx->HwRundown);
 
     UkeQteeWriteDiagDword(L"QteeReady", 1U);
     return STATUS_SUCCESS;
@@ -1470,6 +1496,8 @@ static NTSTATUS EvtReleaseHardware(
     ULONG i;
 
     UNREFERENCED_PARAMETER(ResourcesTranslated);
+
+    ExWaitForRundownProtectionRelease(&ctx->HwRundown);
 
     KeWaitForSingleObject(&ctx->SmcLock, Executive, KernelMode, FALSE, NULL);
     for (i = 0U; i < UKE_QTEE_MAX_LOADED_TAS; ++i) {
@@ -1508,7 +1536,6 @@ static NTSTATUS EvtReleaseHardware(
         ctx->ClientEnvHandle = 0;
         ctx->ClientEnvReady = FALSE;
     }
-    KeReleaseMutex(&ctx->SmcLock, FALSE);
 
     UkeQteeDeleteShmBridge(ctx->FsBufShmHandle);
     UkeQteeDeleteShmBridge(ctx->RpmbBufShmHandle);
@@ -1545,6 +1572,7 @@ static NTSTATUS EvtReleaseHardware(
         MmFreeContiguousMemorySpecifyCache(ctx->WireInVa, UKE_QTEE_WIRE_IN_BYTES, MmCached);
         ctx->WireInVa = NULL;
     }
+    KeReleaseMutex(&ctx->SmcLock, FALSE);
     UkeQteeWriteDiagDword(L"QteeReady", 0U);
     return STATUS_SUCCESS;
 }
@@ -1596,6 +1624,8 @@ static NTSTATUS EvtDeviceAdd(
     RtlZeroMemory(ctx, sizeof(*ctx));
     ctx->Device = device;
     KeInitializeMutex(&ctx->SmcLock, 0U);
+    ExInitializeRundownProtection(&ctx->HwRundown);
+    ExRundownCompleted(&ctx->HwRundown);
 
     RtlInitUnicodeString(&symLink, UKE_QTEE_DOS_NAME_W);
     (VOID)WdfDeviceCreateSymbolicLink(device, &symLink);

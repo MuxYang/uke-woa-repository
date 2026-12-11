@@ -10,7 +10,7 @@ Class       = System
 ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider    = %ManufacturerName%
 CatalogFile = uke_pmic_rtc.cat
-DriverVer   = 11/21/2026,1.0.0.0
+DriverVer   = 12/09/2026,1.0.0.1
 PnpLockdown = 1
 
 [DestinationDirs]

@@ -597,8 +597,8 @@ uke_i32 UkeQteeMemFsDispatch(
         uke_i32 off = (uke_i32)GetLe32(sharedBuf + 8U);
         uke_u32 whence = GetLe32(sharedBuf + 12U);
         uke_u32 fdIdx;
-        uke_i32 base;
-        uke_i32 next;
+        uke_i64 base;
+        uke_i64 next;
 
         if (fd < 100 || fd >= (100 + (uke_i32)UKE_MEMFS_MAX_FDS) || fs->Fds[fd - 100].InUse == 0U) {
             fs->LastErrno = 9;
@@ -609,16 +609,16 @@ uke_i32 UkeQteeMemFsDispatch(
         if (whence == 0U) {
             base = 0;
         } else if (whence == 1U) {
-            base = (uke_i32)fs->Fds[fdIdx].Pos;
+            base = (uke_i64)fs->Fds[fdIdx].Pos;
         } else if (whence == 2U) {
-            base = (uke_i32)fs->Files[fs->Fds[fdIdx].FileIdx].Size;
+            base = (uke_i64)fs->Files[fs->Fds[fdIdx].FileIdx].Size;
         } else {
             fs->LastErrno = 22; /* EINVAL */
             PutLe32(sharedBuf + 4U, (uke_u32)-1);
             return 0;
         }
-        next = base + off;
-        if (next < 0 || next > (uke_i32)UKE_MEMFS_MAX_FILE_BYTES) {
+        next = base + (uke_i64)off;
+        if (next < 0 || next > (uke_i64)UKE_MEMFS_MAX_FILE_BYTES) {
             fs->LastErrno = 22;
             PutLe32(sharedBuf + 4U, (uke_u32)-1);
             return 0;

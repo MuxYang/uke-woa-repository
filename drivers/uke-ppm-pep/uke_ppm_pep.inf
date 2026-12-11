@@ -9,7 +9,7 @@ Signature   = "$WINDOWS NT$"
 Class       = System
 ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider    = %ProviderName%
-DriverVer   = 12/08/2026,1.0.0.4
+DriverVer   = 12/09/2026,1.0.0.6
 CatalogFile = uke_ppm_pep.cat
 PnpLockdown = 1
 
@@ -162,6 +162,9 @@ AddReg         = UkePpmPep_Params_AddReg
 
 [UkePpmPep_Params_AddReg]
 HKR,Parameters,ReadOnlyProbe,0x00010001,0
+HKR,Parameters,EnableWfiIdle,0x00010003,1
+HKR,Parameters,RequireRtcD3,0x00010003,0
+HKR,Parameters,EnableRpmhSleepSet,0x00010003,0
 
 [Strings]
 ProviderName          = "UKE WoA Project"

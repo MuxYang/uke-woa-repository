@@ -57,6 +57,13 @@ extern "C" {
 #define UKE_ARB_RSC_AMC_TRIG      (1U << 24)
 #define UKE_ARB_RSC_IDLE_BIT      (1U << 0)
 #define UKE_ARB_RSC_MSGID_WR_RESP 0x00010108U
+#define UKE_ARB_RSC_MSGID_WRITE   0x00010008U
+#define UKE_ARB_RSC_TCS_COMMANDS  16U
+
+/* Pad 7 stock DTB, apps_rsc_drv2/channel@0: sleep 0..2, active 3..4,
+ * wake 5..6. Start with one unused slot from each non-AMC group. */
+#define UKE_ARB_RSC_SLEEP_TCS     0U
+#define UKE_ARB_RSC_WAKE_TCS      5U
 
 #define UKE_ARB_QMP_MAGIC         0x4D41494CU
 #define UKE_ARB_QMP_CONNECTED     0x0000FFFFU
@@ -105,6 +112,20 @@ UKE_STATUS UkeArbRscEmitBatch(
     uke_u32 count,
     uke_u32 timeoutUs
 );
+
+typedef struct _UKE_ARB_SLEEP_TCS {
+    uke_u32 SleepMask;
+    uke_u32 WakeMask;
+} UKE_ARB_SLEEP_TCS;
+
+/* Both functions require the caller's RSC serialization lock. */
+UKE_STATUS UkeArbRscProgramSleepSet(
+    const UKE_ARB_MMIO_OPS *ops, UKE_ARB_SLEEP_TCS *set,
+    const UKE_RPMH_CMD *sleep, const UKE_RPMH_CMD *wake, uke_u32 count);
+UKE_STATUS UkeArbRscClearSleepSet(const UKE_ARB_MMIO_OPS *ops, UKE_ARB_SLEEP_TCS *set);
+
+/* Mirror confirmed always-on ARC votes for initial TCS bring-up. */
+uke_u32 UkeArbBuildRetainedVotes(const UKE_RPMH_AGG *agg, UKE_RPMH_CMD cmds[UKE_RPMH_MAX_ARC_RAILS]);
 
 /* Ensure AOSS QMP channel is open and send a <= 64 B JSON command with AOP IPCC kick. */
 UKE_STATUS UkeArbQmpSendJson(

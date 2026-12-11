@@ -324,6 +324,130 @@ UKE_STATUS UkeArbRscEmitBatch(
     return UKE_STATUS_OK;
 }
 
+static uke_bool TcsIsIdle(const UKE_ARB_MMIO_OPS *ops, uke_u32 base)
+{
+    return (ops->Read32(ops->Ctx, base + UKE_ARB_RSC_TCS_STATUS) & UKE_ARB_RSC_IDLE_BIT) != 0U &&
+           (ops->Read32(ops->Ctx, base + UKE_ARB_RSC_TCS_CTRL) &
+            (UKE_ARB_RSC_AMC_EN | UKE_ARB_RSC_AMC_TRIG)) == 0U;
+}
+
+static uke_bool WriteNonAmcCommands(
+    const UKE_ARB_MMIO_OPS *ops, uke_u32 base, const UKE_RPMH_CMD *commands, uke_u32 count)
+{
+    for (uke_u32 i = 0U; i < count; ++i) {
+        uke_u32 slot = base + (i * UKE_ARB_RSC_CMD_STRIDE);
+        ops->Write32(ops->Ctx, slot + UKE_ARB_RSC_CMD_MSGID, UKE_ARB_RSC_MSGID_WRITE);
+        ops->Write32(ops->Ctx, slot + UKE_ARB_RSC_CMD_ADDR, commands[i].Addr);
+        ops->Write32(ops->Ctx, slot + UKE_ARB_RSC_CMD_DATA, commands[i].Data);
+        ArbBarrier(ops);
+        if (ops->Read32(ops->Ctx, slot + UKE_ARB_RSC_CMD_MSGID) != UKE_ARB_RSC_MSGID_WRITE ||
+            ops->Read32(ops->Ctx, slot + UKE_ARB_RSC_CMD_ADDR) != commands[i].Addr ||
+            ops->Read32(ops->Ctx, slot + UKE_ARB_RSC_CMD_DATA) != commands[i].Data) {
+            return UKE_FALSE;
+        }
+    }
+    return UKE_TRUE;
+}
+
+static uke_bool SetNonAmcMask(const UKE_ARB_MMIO_OPS *ops, uke_u32 base, uke_u32 mask)
+{
+    ops->Write32(ops->Ctx, base + UKE_ARB_RSC_TCS_CMD_EN, mask);
+    ArbBarrier(ops);
+    return ops->Read32(ops->Ctx, base + UKE_ARB_RSC_TCS_CMD_EN) == mask;
+}
+
+#define SLEEP_BASE (UKE_ARB_RSC_TCS_BASE + UKE_ARB_RSC_SLEEP_TCS * UKE_ARB_RSC_TCS_STRIDE)
+#define WAKE_BASE  (UKE_ARB_RSC_TCS_BASE + UKE_ARB_RSC_WAKE_TCS * UKE_ARB_RSC_TCS_STRIDE)
+
+UKE_STATUS UkeArbRscClearSleepSet(const UKE_ARB_MMIO_OPS *ops, UKE_ARB_SLEEP_TCS *set)
+{
+    if (ops == NULL || ops->Read32 == NULL || ops->Write32 == NULL || set == NULL) {
+        return UKE_STATUS_INVALID_PARAM;
+    }
+    if (set->SleepMask != 0U) {
+        uke_u32 current = ops->Read32(ops->Ctx, SLEEP_BASE + UKE_ARB_RSC_TCS_CMD_EN);
+        if (!TcsIsIdle(ops, SLEEP_BASE) || (current != 0U && current != set->SleepMask)) {
+            return UKE_STATUS_BUSY;
+        }
+        if (current != 0U && !SetNonAmcMask(ops, SLEEP_BASE, 0U)) {
+            return UKE_STATUS_HW_FAULT;
+        }
+        set->SleepMask = 0U;
+    }
+    if (set->WakeMask != 0U) {
+        uke_u32 current = ops->Read32(ops->Ctx, WAKE_BASE + UKE_ARB_RSC_TCS_CMD_EN);
+        if (!TcsIsIdle(ops, WAKE_BASE) || (current != 0U && current != set->WakeMask)) {
+            return UKE_STATUS_BUSY;
+        }
+        if (current != 0U && !SetNonAmcMask(ops, WAKE_BASE, 0U)) {
+            return UKE_STATUS_HW_FAULT;
+        }
+        set->WakeMask = 0U;
+    }
+    return UKE_STATUS_OK;
+}
+
+UKE_STATUS UkeArbRscProgramSleepSet(
+    const UKE_ARB_MMIO_OPS *ops, UKE_ARB_SLEEP_TCS *set,
+    const UKE_RPMH_CMD *sleep, const UKE_RPMH_CMD *wake, uke_u32 count)
+{
+    uke_u32 mask;
+
+    if (ops == NULL || ops->Read32 == NULL || ops->Write32 == NULL || set == NULL ||
+        sleep == NULL || wake == NULL || count == 0U || count > UKE_ARB_RSC_TCS_COMMANDS) {
+        return UKE_STATUS_INVALID_PARAM;
+    }
+    for (uke_u32 i = 0U; i < count; ++i) {
+        if (sleep[i].Addr == 0U || sleep[i].Addr != wake[i].Addr) {
+            return UKE_STATUS_INVALID_PARAM;
+        }
+    }
+    if (((ops->Read32(ops->Ctx, UKE_ARB_RSC_DRV_ID) >> 16U) & 0xFFU) != 3U) {
+        return UKE_STATUS_NOT_SUPPORTED;
+    }
+    if (set->SleepMask != 0U || set->WakeMask != 0U ||
+        !TcsIsIdle(ops, SLEEP_BASE) || !TcsIsIdle(ops, WAKE_BASE) ||
+        ops->Read32(ops->Ctx, SLEEP_BASE + UKE_ARB_RSC_TCS_CMD_EN) != 0U ||
+        ops->Read32(ops->Ctx, WAKE_BASE + UKE_ARB_RSC_TCS_CMD_EN) != 0U ||
+        ops->Read32(ops->Ctx, SLEEP_BASE + UKE_ARB_RSC_TCS_WAIT) != 0U ||
+        ops->Read32(ops->Ctx, WAKE_BASE + UKE_ARB_RSC_TCS_WAIT) != 0U) {
+        return UKE_STATUS_BUSY;
+    }
+
+    if (!WriteNonAmcCommands(ops, WAKE_BASE, wake, count) ||
+        !WriteNonAmcCommands(ops, SLEEP_BASE, sleep, count)) {
+        return UKE_STATUS_HW_FAULT;
+    }
+    /* Publish wake first so sleep can never be enabled without its partner. */
+    mask = (1U << count) - 1U;
+    set->WakeMask = mask;
+    if (SetNonAmcMask(ops, WAKE_BASE, mask)) {
+        set->SleepMask = mask;
+        if (SetNonAmcMask(ops, SLEEP_BASE, mask)) {
+            return UKE_STATUS_OK;
+        }
+    }
+    (void)UkeArbRscClearSleepSet(ops, set);
+    return UKE_STATUS_HW_FAULT;
+}
+
+uke_u32 UkeArbBuildRetainedVotes(const UKE_RPMH_AGG *agg, UKE_RPMH_CMD cmds[UKE_RPMH_MAX_ARC_RAILS])
+{
+    uke_u32 count = 0U;
+    for (uke_u32 i = 0U; i < UKE_RPMH_MAX_ARC_RAILS; ++i) {
+        const UKE_RPMH_ARC_STATE *arc = &agg->Arc[i];
+        const UKE_RPMH_ARC_SPEC *spec = UkeRpmhGetArcSpec(i);
+        if (arc->Resolved && spec->AlwaysOnFloorVlvl != 0U &&
+            arc->HwVlvl >= spec->AlwaysOnFloorVlvl && arc->HwHlvl < arc->AuxLevelCount &&
+            arc->AuxVlvlLut[arc->HwHlvl] >= arc->HwVlvl) {
+            cmds[count].Addr = arc->CmdDbAddr;
+            cmds[count].Data = arc->HwHlvl;
+            ++count;
+        }
+    }
+    return count;
+}
+
 UKE_STATUS UkeArbQmpSendJson(
     const UKE_ARB_MMIO_OPS *qmpOps,
     const UKE_ARB_MMIO_OPS *ipccOps,

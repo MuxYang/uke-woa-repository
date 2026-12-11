@@ -47,6 +47,7 @@ typedef struct _UKE_SPMI_BTN_DEV_CTX {
     UKE_SPMI_BUS_INTERFACE SpmiIf;
     UKE_SPMI_BUTTON_IRQ_INTERFACE IrqIf;
     volatile LONG        IrqMode;
+    uke_u8               HeldAtStart;
     volatile LONG        IrqEvents;
     volatile LONG        IrqFallback;
     volatile LONG        IrqNotifyPending;
@@ -406,6 +407,7 @@ UkeSpmiBtnSampleButtonsLocked(
     UKE_SPMI_STATUS lastSt = UKE_SPMI_OK;
     uke_u8 prevState;
     uke_u8 nextState;
+    uke_u8 readable = 0U;
     uke_u32 edges;
 
     ponOk = UkeSpmiBtnPollChannel(
@@ -448,7 +450,8 @@ UkeSpmiBtnSampleButtonsLocked(
     if (isInitialSample) {
         nextState = UkeSpmiButtonsDecode(ponRaw, ponOk ? 1 : 0, gpio6Raw, gpio6Ok ? 1 : 0);
         ctx->InitialBtnState = nextState;
-        ctx->LastBtnState = nextState;
+        ctx->HeldAtStart |= nextState;
+        ctx->LastBtnState = 0U;
         ctx->PollCount += 1ULL;
         return;
     }
@@ -457,14 +460,17 @@ UkeSpmiBtnSampleButtonsLocked(
     nextState = prevState;
 
     if (ponOk) {
+        readable |= UKE_BTN_BIT_POWER | UKE_BTN_BIT_VOL_DOWN;
         nextState &= (uke_u8)(0xFFU & ~(UKE_BTN_BIT_POWER | UKE_BTN_BIT_VOL_DOWN));
         nextState |= UkeSpmiButtonsDecode(ponRaw, 1, 0U, 0);
     }
     if (gpio6Ok) {
+        readable |= UKE_BTN_BIT_VOL_UP;
         nextState &= (uke_u8)(0xFFU & ~UKE_BTN_BIT_VOL_UP);
         nextState |= UkeSpmiButtonsDecode(0U, 0, gpio6Raw, 1);
     }
 
+    nextState = UkeSpmiButtonFilterHeld(&ctx->HeldAtStart, nextState, readable);
     ctx->PollCount += 1ULL;
     if (ctx->IrqMode != 0 &&
         !UkeSpmiButtonConfirm(&ctx->Debounce, prevState, nextState, KeQueryInterruptTime())) {
@@ -1025,6 +1031,7 @@ UkeSpmiBtnEvtD0Exit(
     WdfWaitLockAcquire(ctx->PollLock, NULL);
     lastState = (uke_u8)(ctx->LastBtnState & UKE_BTN_MASK_ALL);
     if (lastState != 0U) {
+        ctx->HeldAtStart |= lastState;
         UkeSpmiBtnSubmitHidDelta(ctx, lastState, 0U);
         ctx->LastBtnState = 0U;
     }
@@ -1097,12 +1104,11 @@ UkeSpmiBtnEvtPollWorkItem(
     if (!hasActiveChannel) {
         InterlockedExchange(&ctx->PollingActive, 0L);
     } else if (ctx->PollingActive != 0) {
-        if (ctx->IrqMode == 0) {
-            (VOID)WdfTimerStart(ctx->PollTimer, WDF_REL_TIMEOUT_IN_MS(UKE_SPMI_BTN_POLL_INTERVAL_MS));
-        } else if (ctx->Debounce.Due != 0U) {
-            ULONGLONG now = KeQueryInterruptTime();
-            LONGLONG wait = ctx->Debounce.Due > now ? -(LONGLONG)(ctx->Debounce.Due - now) : -1LL;
-            (VOID)WdfTimerStart(ctx->PollTimer, wait);
+        ULONGLONG delay = UkeSpmiButtonNextSampleDelay(
+            ctx->IrqMode != 0, ctx->Debounce.Due, KeQueryInterruptTime(),
+            UKE_SPMI_BTN_POLL_INTERVAL_MS * 10000ULL);
+        if (delay != 0U) {
+            (VOID)WdfTimerStart(ctx->PollTimer, -(LONGLONG)delay);
         }
     }
     WdfWaitLockRelease(ctx->PollLock);

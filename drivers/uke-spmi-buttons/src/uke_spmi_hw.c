@@ -292,19 +292,13 @@ UKE_SPMI_STATUS UkeSpmiFindApid(
     }
 
     targetPpid = UkeSpmiBuildPpid(sid, periphId);
+    /* Return the primary (first) valid APID matching targetPpid to avoid secondary
+     * shadow entries whose CHNLS page is XPU/Stage-2 blocked from HLOS on SM7675. */
     for (apid = 0U; apid < bus->MaxApids; ++apid) {
         if (bus->Apids[apid].Valid != 0U && bus->Apids[apid].Ppid == targetPpid) {
-            if (bus->Apids[apid].Owner == bus->Ee) {
-                *outApid = apid;
-                if (outOwner != 0) {
-                    *outOwner = bus->Apids[apid].Owner;
-                }
-                return UKE_SPMI_OK;
-            }
-            if (firstMatch == UKE_SPMI_INVALID_APID) {
-                firstMatch = apid;
-                firstOwner = bus->Apids[apid].Owner;
-            }
+            firstMatch = apid;
+            firstOwner = bus->Apids[apid].Owner;
+            break;
         }
     }
 
