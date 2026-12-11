@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-11T23:46:59",
+  "generated_at": "2026-12-12T01:43:11",
   "woa_root": "redacted-local-workspace",
   "repo_root": "redacted-local-workspace",
   "file_count": 415,
@@ -1456,8 +1456,8 @@
     },
     {
       "path": "drivers/uke-sensors/src/uke_sensors.c",
-      "size": 88928,
-      "sha256": "48f6f8e129d947efced96a6fe1da4fe5984b4574586abdd6ca133c59be1e9339"
+      "size": 89863,
+      "sha256": "81c505322b84c967bd3b36ec47d9e40d71efd688c8965eae63e3625708939521"
     },
     {
       "path": "drivers/uke-sensors/src/uke_sensors_telemetry.h",

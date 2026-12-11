@@ -1284,10 +1284,13 @@ static void FrpcLogWinPath(void *UserCtx, const char *Tag, const WCHAR *WinPath,
 static void *FrpcOpenFile(void *UserCtx, const char *Env, const char *Path, const char *Mode)
 {
     WCHAR winPath[MAX_PATH];
+    char probePath[MAX_PATH];
+    const char *resolvePath = Path;
     BOOLEAN isWrite = (Mode != NULL && (Mode[0] == 'w' || Mode[0] == 'a' || strchr(Mode, '+') != NULL)) ? TRUE : FALSE;
     BOOLEAN dirProbe = FALSE;
     size_t pathLen;
     HANDLE h;
+    BY_HANDLE_FILE_INFORMATION info;
 
     if (Path == NULL || !UkeTftpSanitizePath(Path) || Path[strlen(Path) - 1U] == '/') {
         return NULL;
@@ -1299,26 +1302,46 @@ static void *FrpcOpenFile(void *UserCtx, const char *Env, const char *Path, cons
      * and the ADSP sensor registry then gives up on its persist directory.
      */
     pathLen = strlen(Path);
-    if (pathLen > 4U && _stricmp(Path + pathLen - 4U, "/DIR") == 0) {
+    if (pathLen >= 4U && _stricmp(Path + pathLen - 4U, "/DIR") == 0) {
+        if (pathLen >= sizeof(probePath)) {
+            return NULL;
+        }
+        if (pathLen == 4U) {
+            strcpy_s(probePath, sizeof(probePath), "/");
+        } else {
+            memcpy(probePath, Path, pathLen - 4U);
+            probePath[pathLen - 4U] = '\0';
+        }
+        resolvePath = probePath;
         dirProbe = TRUE;
     }
 
-    if (!FrpcResolvePathW(Env, Path, isWrite, winPath, MAX_PATH)) {
+    /* Resolve the real directory, so candidate selection never depends on a
+     * synthetic DIR marker existing under a read-only search root. */
+    if (!FrpcResolvePathW(Env, resolvePath, isWrite, winPath, MAX_PATH)) {
         FrpcLogCall(UserCtx, "FOPEN_RESOLVE_FAIL", Path, 0U);
         return NULL;
     }
     FrpcLogWinPath(UserCtx, "FOPEN_PATH", winPath, 0U);
 
     if (dirProbe) {
-        size_t n = wcslen(winPath);
-        if (n > 4U && _wcsicmp(winPath + n - 4U, L"\\DIR") == 0) {
-            winPath[n - 4U] = L'\0';
-        }
         h = CreateFileW(winPath, GENERIC_READ,
                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                         NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
         if (h == INVALID_HANDLE_VALUE) {
             FrpcLogWinPath(UserCtx, "FOPEN_DIRPROBE_ERR", winPath, (uint32_t)GetLastError());
+            return NULL;
+        }
+        if (!GetFileInformationByHandle(h, &info)) {
+            DWORD error = GetLastError();
+            FrpcLogWinPath(UserCtx, "FOPEN_DIRPROBE_ERR", winPath, (uint32_t)error);
+            CloseHandle(h);
+            return NULL;
+        }
+        if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0U) {
+            DWORD error = ERROR_DIRECTORY;
+            FrpcLogWinPath(UserCtx, "FOPEN_DIRPROBE_ERR", winPath, (uint32_t)error);
+            CloseHandle(h);
             return NULL;
         }
         FrpcLogWinPath(UserCtx, "FOPEN_DIRPROBE_OK", winPath, 0U);
