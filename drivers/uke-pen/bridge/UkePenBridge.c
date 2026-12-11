@@ -442,16 +442,16 @@ static void ProcessTouch(READER *r, const BYTE *data, DWORD len)
     DWORD i;
 
     UNREFERENCED_PARAMETER(r);
-    if (len < 64U || data == NULL || data[0] != UKE_TOUCH_REPORT_ID_INPUT) {
+    if (len < 104U || data == NULL || data[0] != UKE_TOUCH_REPORT_ID_INPUT) {
         return;
     }
-    /* data includes the report id: contacts start at data[1]. */
-    count = data[61];
+    /* data includes the report id: 10-byte contacts start at data[1], count at data[101]. */
+    count = data[101];
     if (count > UKE_TOUCH_MAX_CONTACTS) {
         count = UKE_TOUCH_MAX_CONTACTS;
     }
     for (i = 0; i < count; ++i) {
-        DWORD off = 1U + i * 6U;
+        DWORD off = 1U + i * 10U;
         UCHAR flags = data[off];
         USHORT x = (USHORT)(data[off + 2] | ((USHORT)data[off + 3] << 8));
         USHORT y = (USHORT)(data[off + 4] | ((USHORT)data[off + 5] << 8));

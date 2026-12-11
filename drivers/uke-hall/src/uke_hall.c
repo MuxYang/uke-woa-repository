@@ -21,12 +21,17 @@ DEFINE_GUID(
     0x4AFA3D52U, 0x74A7U, 0x11D0U, 0xBEU, 0x5EU, 0x00U, 0xA0U, 0xC9U, 0x06U, 0x28U, 0x57U
 );
 
+/* GUID_CONSOLE_DISPLAY_STATE */
+DEFINE_GUID(
+    GUID_UKE_HALL_DISPLAY_STATE,
+    0x6FE69556U, 0x704AU, 0x47A0U, 0x8FU, 0x24U, 0xC2U, 0x8DU, 0x93U, 0x6FU, 0xDAU, 0x47U
+);
+
 #define UKE_HALL_MAX_GPIO_IO        2U
 #define UKE_HALL_MAX_GPIO_INT       2U
 #define UKE_HALL_REG_MAX_CHARS      191U
 #define UKE_HALL_GPIO_IO_TIMEOUT_MS 1500U
 #define UKE_HALL_INIT_DELAY_MS      200U
-#define UKE_HALL_POLL_PERIOD_MS     100U
 
 enum {
     UKE_HALL_STEP_DRIVER_ENTRY    = 1,
@@ -66,6 +71,9 @@ typedef struct _UKE_HALL_CTX {
     WDFSPINLOCK     LidLock;
     WDFQUEUE        LidEventQueue;
     WDFTIMER        DebounceTimer;
+    PVOID           DisplayStateRegistration;
+    volatile LONG   DisplayOff;
+    BOOLEAN         PollInitialized;
     WDFWORKITEM     SampleWorkItem;
     VHFHANDLE       VhfHandle;
     BOOLEAN         VhfStarted;
@@ -989,6 +997,48 @@ static VOID UkeHallProcessSample(_In_ PUKE_HALL_CTX Ctx, _In_ BOOLEAN ForceEmit)
     }
 }
 
+static VOID UkeHallArmPoll(_In_ PUKE_HALL_CTX Ctx, _In_ BOOLEAN Initial)
+{
+    ULONG delay = UkeHallPollDelay(
+        InterlockedCompareExchange(&Ctx->DeviceReady, 0, 0) != 0,
+        (Ctx->DiagMask & UKE_HALL_DIAG_SKIP_TIMER) == 0U && Ctx->DebounceTimer != NULL,
+        InterlockedCompareExchange(&Ctx->DisplayOff, 0, 0) != 0,
+        Ctx->DebounceFilter.HasCandidate != 0U);
+
+    if (delay != 0U) {
+        (void)WdfTimerStart(Ctx->DebounceTimer,
+                           WDF_REL_TIMEOUT_IN_MS(Initial ? UKE_HALL_INIT_DELAY_MS : delay));
+    }
+}
+
+static VOID UkeHallStopPoll(_In_ PUKE_HALL_CTX Ctx)
+{
+    InterlockedExchange(&Ctx->DeviceReady, 0);
+    if (Ctx->DebounceTimer != NULL) {
+        (void)WdfTimerStop(Ctx->DebounceTimer, TRUE);
+    }
+    if (Ctx->SampleWorkItem != NULL) {
+        WdfWorkItemFlush(Ctx->SampleWorkItem);
+    }
+    /* A running worker may have read DeviceReady just before it was cleared. */
+    if (Ctx->DebounceTimer != NULL) {
+        (void)WdfTimerStop(Ctx->DebounceTimer, TRUE);
+    }
+}
+
+static NTSTATUS EvtHallDisplayState(_In_ LPCGUID Setting,
+                                    _In_reads_bytes_(Length) PVOID Value,
+                                    _In_ ULONG Length,
+                                    _Inout_opt_ PVOID Context)
+{
+    PUKE_HALL_CTX ctx = (PUKE_HALL_CTX)Context;
+    UNREFERENCED_PARAMETER(Setting);
+    if (ctx != NULL && Value != NULL && Length == sizeof(ULONG)) {
+        InterlockedExchange(&ctx->DisplayOff, *(const ULONG*)Value == 0U);
+    }
+    return STATUS_SUCCESS;
+}
+
 static VOID EvtSampleWorkItem(_In_ WDFWORKITEM WorkItem)
 {
     PUKE_HALL_CTX ctx = UkeHallGetCtx(WdfWorkItemGetParentObject(WorkItem));
@@ -1010,11 +1060,7 @@ static VOID EvtSampleWorkItem(_In_ WDFWORKITEM WorkItem)
     InterlockedExchange(&ctx->SampleInFlight, 0);
 
     /* Re-arm one-shot polling timer cleanly after sample completion so ticks never pile up. */
-    if (InterlockedCompareExchange(&ctx->DeviceReady, 0, 0) != 0 &&
-        (ctx->DiagMask & UKE_HALL_DIAG_SKIP_TIMER) == 0U &&
-        ctx->DebounceTimer != NULL) {
-        (void)WdfTimerStart(ctx->DebounceTimer, WDF_REL_TIMEOUT_IN_MS(UKE_HALL_POLL_PERIOD_MS));
-    }
+    UkeHallArmPoll(ctx, FALSE);
 }
 
 static VOID EvtDebounceTimerFunc(_In_ WDFTIMER Timer)
@@ -1188,6 +1234,13 @@ static NTSTATUS EvtDevicePrepareHardware(
         return status;
     }
 
+    if (ctx->DisplayStateRegistration == NULL) {
+        NTSTATUS regStatus = PoRegisterPowerSettingCallback(
+            WdfDeviceWdmGetDeviceObject(Device), &GUID_UKE_HALL_DISPLAY_STATE,
+            EvtHallDisplayState, ctx, &ctx->DisplayStateRegistration);
+        UkeHallWriteParamDword(L"HallDisplayRegStatus", (ULONG)regStatus);
+    }
+
     UkeHallUpdateSnapshot(ctx);
     UkeHallRecordStep(UKE_HALL_STEP_PREPARE_HW_OK);
     return STATUS_SUCCESS;
@@ -1201,13 +1254,12 @@ static NTSTATUS EvtDeviceReleaseHardware(
     PUKE_HALL_CTX ctx = UkeHallGetCtx(Device);
     UNREFERENCED_PARAMETER(ResourcesTranslated);
 
-    InterlockedExchange(&ctx->DeviceReady, 0);
-    if (ctx->DebounceTimer != NULL) {
-        (void)WdfTimerStop(ctx->DebounceTimer, TRUE);
+    if (ctx->DisplayStateRegistration != NULL) {
+        (void)PoUnregisterPowerSettingCallback(ctx->DisplayStateRegistration);
+        ctx->DisplayStateRegistration = NULL;
     }
-    if (ctx->SampleWorkItem != NULL) {
-        WdfWorkItemFlush(ctx->SampleWorkItem);
-    }
+    InterlockedExchange(&ctx->DisplayOff, 0);
+    UkeHallStopPoll(ctx);
     UkeHallCloseTargets(ctx);
     return STATUS_SUCCESS;
 }
@@ -1242,6 +1294,13 @@ static NTSTATUS EvtDeviceD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_ST
     UkeHallUpdateSnapshot(ctx);
 
     InterlockedExchange(&ctx->DeviceReady, 1);
+    /* SelfManagedIoInit owns the first start. On later D0 entries, sample
+     * immediately to observe a lid transition that happened while stopped. */
+    if (ctx->SampleWorkItem != NULL &&
+        UkeHallD0NeedsSample(ctx->PollInitialized, (ctx->DiagMask & UKE_HALL_DIAG_SKIP_TIMER) == 0U,
+                           InterlockedCompareExchange(&ctx->InitialForceEmitPending, 0, 0) != 0)) {
+        WdfWorkItemEnqueue(ctx->SampleWorkItem);
+    }
     UkeHallRecordStep(UKE_HALL_STEP_D0_ENTRY_OK);
     return STATUS_SUCCESS;
 }
@@ -1251,13 +1310,8 @@ static NTSTATUS EvtDeviceD0Exit(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STA
     PUKE_HALL_CTX ctx = UkeHallGetCtx(Device);
     UNREFERENCED_PARAMETER(TargetState);
 
-    InterlockedExchange(&ctx->DeviceReady, 0);
-    if (ctx->DebounceTimer != NULL) {
-        (void)WdfTimerStop(ctx->DebounceTimer, TRUE);
-    }
-    if (ctx->SampleWorkItem != NULL) {
-        WdfWorkItemFlush(ctx->SampleWorkItem);
-    }
+    UkeHallStopPoll(ctx);
+    RtlZeroMemory(&ctx->DebounceFilter, sizeof(ctx->DebounceFilter));
     return STATUS_SUCCESS;
 }
 
@@ -1268,6 +1322,7 @@ static NTSTATUS EvtDeviceSelfManagedIoInit(_In_ WDFDEVICE Device)
     UkeHallWriteParamDword(L"FailStep", 0);
     UkeHallWriteParamDword(L"LastError", 0);
     UkeHallRecordStep(UKE_HALL_STEP_SELF_MANAGED_OK);
+    ctx->PollInitialized = TRUE;
 
     /*
      * Defer first GPIO {99, 100} sample via one-shot timer (200 ms) so PnP start and
@@ -1276,22 +1331,32 @@ static NTSTATUS EvtDeviceSelfManagedIoInit(_In_ WDFDEVICE Device)
     if ((ctx->DiagMask & UKE_HALL_DIAG_SKIP_INIT_WI) == 0U) {
         InterlockedExchange(&ctx->InitialForceEmitPending, 1);
         if ((ctx->DiagMask & UKE_HALL_DIAG_SKIP_TIMER) == 0U && ctx->DebounceTimer != NULL) {
-            (void)WdfTimerStart(ctx->DebounceTimer, WDF_REL_TIMEOUT_IN_MS(UKE_HALL_INIT_DELAY_MS));
+            UkeHallArmPoll(ctx, TRUE);
         } else if (ctx->SampleWorkItem != NULL) {
             WdfWorkItemEnqueue(ctx->SampleWorkItem);
         }
     } else if ((ctx->DiagMask & UKE_HALL_DIAG_SKIP_TIMER) == 0U && ctx->DebounceTimer != NULL) {
-        (void)WdfTimerStart(ctx->DebounceTimer, WDF_REL_TIMEOUT_IN_MS(UKE_HALL_POLL_PERIOD_MS));
+        UkeHallArmPoll(ctx, FALSE);
     }
 
     return STATUS_SUCCESS;
+}
+
+static VOID EvtDeviceSelfManagedIoCleanup(_In_ WDFDEVICE Device)
+{
+    PUKE_HALL_CTX ctx = UkeHallGetCtx(Device);
+    if (ctx->VhfHandle != NULL) {
+        VhfDelete(ctx->VhfHandle, TRUE);
+        ctx->VhfHandle = NULL;
+        ctx->VhfStarted = FALSE;
+    }
 }
 
 static VOID EvtDeviceCleanup(_In_ WDFOBJECT Object)
 {
     PUKE_HALL_CTX ctx = UkeHallGetCtx((WDFDEVICE)Object);
     if (ctx->VhfHandle != NULL) {
-        VhfDelete(ctx->VhfHandle, TRUE);
+        VhfDelete(ctx->VhfHandle, (KeGetCurrentIrql() == PASSIVE_LEVEL) ? TRUE : FALSE);
         ctx->VhfHandle = NULL;
         ctx->VhfStarted = FALSE;
     }
@@ -1317,6 +1382,7 @@ static NTSTATUS EvtDriverDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INI
     pnpCfg.EvtDeviceD0Entry = EvtDeviceD0Entry;
     pnpCfg.EvtDeviceD0Exit = EvtDeviceD0Exit;
     pnpCfg.EvtDeviceSelfManagedIoInit = EvtDeviceSelfManagedIoInit;
+    pnpCfg.EvtDeviceSelfManagedIoCleanup = EvtDeviceSelfManagedIoCleanup;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnpCfg);
 
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&devAttrs, UKE_HALL_CTX);
@@ -1363,6 +1429,7 @@ static NTSTATUS EvtDriverDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INI
     {
         WDF_IO_QUEUE_CONFIG ioQCfg;
         WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&ioQCfg, WdfIoQueueDispatchParallel);
+        ioQCfg.PowerManaged = WdfFalse;
         ioQCfg.EvtIoDeviceControl = EvtHallIoDeviceControl;
         status = WdfIoQueueCreate(device, &ioQCfg, WDF_NO_OBJECT_ATTRIBUTES, NULL);
         if (!NT_SUCCESS(status)) {
@@ -1374,6 +1441,7 @@ static NTSTATUS EvtDriverDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INI
     {
         WDF_IO_QUEUE_CONFIG lidQCfg;
         WDF_IO_QUEUE_CONFIG_INIT(&lidQCfg, WdfIoQueueDispatchManual);
+        lidQCfg.PowerManaged = WdfFalse;
         status = WdfIoQueueCreate(device, &lidQCfg, WDF_NO_OBJECT_ATTRIBUTES, &ctx->LidEventQueue);
         if (!NT_SUCCESS(status)) {
             UkeHallRecordFailure(UKE_HALL_STEP_DEVICE_ADD, status);

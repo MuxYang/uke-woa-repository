@@ -176,6 +176,20 @@ static void TestNativeLidAndDebounce(int *passCount, int *failCount)
     CHECK(UkeHallDebounceSample(&db, 0x02U, 0x03U, UKE_HALL_STABLE_SAMPLES) == 1);
 }
 
+static void TestD0Polling(int *passCount, int *failCount)
+{
+    CHECK(!UkeHallD0NeedsSample(0, 1, 0)); /* first D0Entry leaves start to SelfManagedIoInit */
+    CHECK(UkeHallD0NeedsSample(1, 1, 0));  /* subsequent D0Entry queues a sample */
+    CHECK(!UkeHallD0NeedsSample(1, 0, 0)); /* do not restart a disabled timer */
+    CHECK(UkeHallD0NeedsSample(1, 0, 1));  /* preserve unreported initial sample */
+    CHECK(UkeHallPollDelay(1, 1, 0, 0) == 100U); /* initial D0 */
+    CHECK(UkeHallPollDelay(1, 1, 1, 0) == 500U); /* connected standby in D0 */
+    CHECK(UkeHallPollDelay(1, 1, 1, 1) == 100U); /* confirm lid change promptly */
+    CHECK(UkeHallPollDelay(0, 1, 1, 0) == 0U);   /* D0Exit */
+    CHECK(UkeHallPollDelay(1, 1, 1, 0) == 500U); /* resumed D0 */
+    CHECK(UkeHallPollDelay(1, 0, 0, 0) == 0U);   /* diagnostic timer disable */
+}
+
 int main(void)
 {
     int passCount = 0;
@@ -185,6 +199,8 @@ int main(void)
     TestPolarityAndCombinations(&passCount, &failCount);
     TestTransitionsSleepAndReports(&passCount, &failCount);
     TestNativeLidAndDebounce(&passCount, &failCount);
+
+    TestD0Polling(&passCount, &failCount);
 
     if (failCount != 0) {
         printf("UKE_HALL_HOST_TEST=FAIL (pass=%d fail=%d)\n", passCount, failCount);

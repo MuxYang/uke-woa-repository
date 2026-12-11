@@ -546,6 +546,7 @@ static NTSTATUS EvtDriverDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INI
     }
 
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&qCfg, WdfIoQueueDispatchParallel);
+    qCfg.PowerManaged = WdfFalse;
     qCfg.EvtIoInternalDeviceControl = EvtIoControl;
     qCfg.EvtIoDeviceControl = EvtIoControl;
     return WdfIoQueueCreate(device, &qCfg, WDF_NO_OBJECT_ATTRIBUTES, WDF_NO_HANDLE);

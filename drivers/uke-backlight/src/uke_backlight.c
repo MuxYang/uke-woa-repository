@@ -62,7 +62,7 @@ typedef struct _UKE_BKLT_CTX {
 
     BOOLEAN       ProbedOnce;
     BOOLEAN       EnablePowerSave;
-    BOOLEAN       PoweredDownInD3;
+    ULONG         BiasDisabledMask;
     BOOLEAN       BlEnabled;
 
     ULONG         DisplayState;
@@ -435,19 +435,6 @@ static NTSTATUS UkeBkltApplyLevelLocked(_Inout_ PUKE_BKLT_CTX Ctx, _In_ uke_u16 
         }
         anyTarget = TRUE;
 
-        if (wantOn && (!Ctx->BlEnabled || (Ctx->SavedReg08[i] & KTZ8866_BL_EN_MASK) == 0U)) {
-            uke_u8 enVal = 0U;
-            Ktz8866ComputeEnableReg08(Ctx->SavedReg08[i], 1, &enVal);
-            st = UkeBkltWriteReg(target, KTZ8866_REG_BL_EN, enVal);
-            if (!NT_SUCCESS(st)) {
-                if (NT_SUCCESS(firstErr)) {
-                    firstErr = st;
-                }
-                continue;
-            }
-            Ctx->SavedReg08[i] = enVal;
-        }
-
         st = UkeBkltWriteReg(target, KTZ8866_REG_BL_LSB, reg04);
         if (!NT_SUCCESS(st)) {
             if (NT_SUCCESS(firstErr)) {
@@ -463,7 +450,18 @@ static NTSTATUS UkeBkltApplyLevelLocked(_Inout_ PUKE_BKLT_CTX Ctx, _In_ uke_u16 
             continue;
         }
 
-        if (!wantOn) {
+        if (wantOn && (!Ctx->BlEnabled || (Ctx->SavedReg08[i] & KTZ8866_BL_EN_MASK) == 0U)) {
+            uke_u8 enVal = 0U;
+            Ktz8866ComputeEnableReg08(Ctx->SavedReg08[i], 1, &enVal);
+            st = UkeBkltWriteReg(target, KTZ8866_REG_BL_EN, enVal);
+            if (!NT_SUCCESS(st)) {
+                if (NT_SUCCESS(firstErr)) {
+                    firstErr = st;
+                }
+                continue;
+            }
+            Ctx->SavedReg08[i] = enVal;
+        } else if (!wantOn) {
             uke_u8 offVal = 0U;
             Ktz8866ComputeEnableReg08(Ctx->SavedReg08[i], 0, &offVal);
             st = UkeBkltWriteReg(target, KTZ8866_REG_BL_EN, offVal);
@@ -490,20 +488,37 @@ static NTSTATUS UkeBkltApplyLevelLocked(_Inout_ PUKE_BKLT_CTX Ctx, _In_ uke_u16 
     return firstErr;
 }
 
-static VOID UkeBkltTogglePowerReg09Locked(_Inout_ PUKE_BKLT_CTX Ctx, _In_ BOOLEAN Enable)
+static NTSTATUS UkeBkltTogglePowerReg09Locked(_Inout_ PUKE_BKLT_CTX Ctx, _In_ BOOLEAN Enable)
 {
-    uke_u32 i;
-    for (i = 0U; i < Ctx->BusCount; ++i) {
+    NTSTATUS status = STATUS_SUCCESS;
+    for (ULONG i = 0U; i < Ctx->BusCount; ++i) {
         WDFIOTARGET target = Ctx->SpbTargets[i];
-        uke_u8 pwrVal = 0U;
-        if (target == NULL) {
-            continue;
+        ULONG bit = 1UL << i;
+        uke_u8 value;
+        NTSTATUS st;
+
+        if (Enable) {
+            if ((Ctx->BiasDisabledMask & bit) == 0U) {
+                continue;
+            }
+            value = Ctx->SavedReg09[i];
+        } else {
+            if (target == NULL || (Ctx->SavedReg08[i] & KTZ8866_BL_EN_MASK) != 0U ||
+                (Ctx->SavedReg09[i] & KTZ8866_BL_PWR_MASK) == 0U) {
+                continue;
+            }
+            Ktz8866ComputePowerReg09(Ctx->SavedReg09[i], 0, &value);
+            /* Restore also after a timed-out write, which might have reached the chip. */
+            Ctx->BiasDisabledMask |= bit;
         }
-        Ktz8866ComputePowerReg09(Ctx->SavedReg09[i], Enable ? 1 : 0, &pwrVal);
-        if (NT_SUCCESS(UkeBkltWriteReg(target, KTZ8866_REG_BL_PWR, pwrVal))) {
-            Ctx->SavedReg09[i] = pwrVal;
+        st = target != NULL ? UkeBkltWriteReg(target, KTZ8866_REG_BL_PWR, value) : STATUS_DEVICE_NOT_CONNECTED;
+        if (!NT_SUCCESS(st)) {
+            status = st;
+        } else if (Enable) {
+            Ctx->BiasDisabledMask &= ~bit;
         }
     }
+    return status;
 }
 
 static VOID UkeBkltFireBrightnessEvent(_In_ PUKE_BKLT_CTX Ctx, _In_ uke_u8 Percent)
@@ -889,7 +904,13 @@ static VOID EvtPowerWorkItem(_In_ WDFWORKITEM WorkItem)
         onCnt = ctx->DisplayOnCount;
         didApply = TRUE;
     }
+    BOOLEAN stillDirty = (InterlockedCompareExchange(&ctx->DeviceReady, 0, 0) != 0 &&
+                          (ULONG)InterlockedCompareExchange(&ctx->PendingDisplayState, 0, 0) != ctx->DisplayState);
     WdfWaitLockRelease(ctx->IoLock);
+
+    if (stillDirty && ctx->PowerWorkItem != NULL) {
+        WdfWorkItemEnqueue(ctx->PowerWorkItem);
+    }
 
     if (didApply) {
         UkeBkltWriteParamDword(L"BkltDisplayState", appliedState);
@@ -1018,6 +1039,7 @@ static NTSTATUS EvtDeviceReleaseHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIS
     }
 
     WdfWaitLockAcquire(ctx->IoLock, NULL);
+    (void)UkeBkltTogglePowerReg09Locked(ctx, TRUE);
     UkeBkltCloseTargets(ctx);
     WdfWaitLockRelease(ctx->IoLock);
     return STATUS_SUCCESS;
@@ -1030,21 +1052,20 @@ static NTSTATUS EvtDeviceD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_ST
     BOOLEAN needProbe = FALSE;
     BOOLEAN needPowerSync = FALSE;
 
-    UNREFERENCED_PARAMETER(PreviousState);
     UkeBkltRecordStep(UKE_BKLT_STEP_D0_ENTRY);
 
     WdfWaitLockAcquire(ctx->IoLock, NULL);
     status = UkeBkltEnsureTargetsOpen(Device, ctx);
     if (NT_SUCCESS(status)) {
         needProbe = (!ctx->ProbedOnce);
-        if (ctx->PoweredDownInD3) {
-            /* Only re-enable reg 0x09 & brightness if we actually powered down in D0Exit; never blank UEFI state. */
-            UkeBkltTogglePowerReg09Locked(ctx, TRUE);
-            (void)UkeBkltApplyLevelLocked(
-                ctx,
-                Ktz8866ComputeDisplayTargetLevel(ctx->UserRawLevel, ctx->DisplayState)
-            );
-            ctx->PoweredDownInD3 = FALSE;
+        if (ctx->BiasDisabledMask != 0U) {
+            status = UkeBkltTogglePowerReg09Locked(ctx, TRUE);
+        }
+        if (NT_SUCCESS(status) && ctx->ProbedOnce && PreviousState != WdfPowerDeviceD0) {
+            ULONG pendingState = (ULONG)InterlockedCompareExchange(&ctx->PendingDisplayState, 0, 0);
+            ctx->BlEnabled = FALSE;
+            (void)UkeBkltApplyLevelLocked(ctx,
+                Ktz8866ComputeDisplayTargetLevel(ctx->UserRawLevel, pendingState));
         }
         needPowerSync = ((ULONG)InterlockedCompareExchange(&ctx->PendingDisplayState, 0, 0) != ctx->DisplayState);
     }
@@ -1081,9 +1102,11 @@ static NTSTATUS EvtDeviceD0Exit(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STA
 
     /* Drain the SPB section of any request admitted before DeviceReady cleared. */
     WdfWaitLockAcquire(ctx->IoLock, NULL);
-    if (ctx->EnablePowerSave && TargetState != WdfPowerDeviceD0) {
-        UkeBkltTogglePowerReg09Locked(ctx, FALSE);
-        ctx->PoweredDownInD3 = TRUE;
+    /* Bias gating remains a device-D3 experiment. Console Off alone uses LED gating. */
+    if (ctx->EnablePowerSave && TargetState == WdfPowerDeviceD3 && ctx->ProbedOnce &&
+        InterlockedCompareExchange(&ctx->PendingDisplayState, 0, 0) == KTZ8866_DISPLAY_OFF) {
+        (void)UkeBkltApplyLevelLocked(ctx, 0U);
+        (void)UkeBkltTogglePowerReg09Locked(ctx, FALSE);
     }
     WdfWaitLockRelease(ctx->IoLock);
     return STATUS_SUCCESS;

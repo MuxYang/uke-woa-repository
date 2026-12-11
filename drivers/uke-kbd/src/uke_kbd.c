@@ -3,6 +3,7 @@
 #pragma warning(disable: 4324)
 #include <ntddk.h>
 #include <wdf.h>
+#include <wdmsec.h>
 #include <reshub.h>
 #include <spb.h>
 #include <gpio.h>
@@ -94,11 +95,7 @@ typedef struct _UKE_KBD_CTX {
     BOOLEAN         IrqGuardReadFailed;
     WDFWAITLOCK     ReadLock;
     volatile ULONG *TlmmPin116;
-    LONG            LastPollIsrCount;
-    ULONG           StuckIrqTicks;
-    ULONG           LowIrqTicks;
     ULONG           PollTriggerCount;
-    BOOLEAN         PollFallbackActive;
     volatile LONG   PendingScreenBrightDelta;
     VHFHANDLE       VhfHandle;
     BOOLEAN         VhfStarted;
@@ -118,6 +115,8 @@ typedef struct _UKE_KBD_CTX {
 
     volatile LONG   IrqPending;
     volatile LONG   IsrCount;
+    volatile LONG   InterruptEnableCount;
+    volatile LONG   InterruptDisableCount;
     volatile LONG   FwUploadAttempted;
     volatile LONG   VersionQueried;
     volatile LONG   HostInitDone;
@@ -2207,6 +2206,20 @@ Done:
     UkeKbdWorkItemExit(ctx);
 }
 
+static NTSTATUS EvtInterruptEnable(_In_ WDFINTERRUPT Interrupt, _In_ WDFDEVICE Device)
+{
+    UNREFERENCED_PARAMETER(Interrupt);
+    InterlockedIncrement(&UkeKbdGetCtx(Device)->InterruptEnableCount);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS EvtInterruptDisable(_In_ WDFINTERRUPT Interrupt, _In_ WDFDEVICE Device)
+{
+    UNREFERENCED_PARAMETER(Interrupt);
+    InterlockedIncrement(&UkeKbdGetCtx(Device)->InterruptDisableCount);
+    return STATUS_SUCCESS;
+}
+
 static BOOLEAN EvtInterruptIsr(_In_ WDFINTERRUPT Interrupt, _In_ ULONG MessageID)
 {
     PUKE_KBD_CTX ctx = UkeKbdGetCtx(WdfInterruptGetDevice(Interrupt));
@@ -2529,6 +2542,8 @@ static VOID EvtDiagWorkItem(_In_ WDFWORKITEM WorkItem)
     }
 
     UkeKbdWriteParamDword(L"IsrCount", (ULONG)InterlockedCompareExchange(&ctx->IsrCount, 0, 0));
+    UkeKbdWriteParamDword(L"InterruptEnableCount", (ULONG)InterlockedCompareExchange(&ctx->InterruptEnableCount, 0, 0));
+    UkeKbdWriteParamDword(L"InterruptDisableCount", (ULONG)InterlockedCompareExchange(&ctx->InterruptDisableCount, 0, 0));
     UkeKbdWriteParamDword(L"VhfReportCount", ctx->VhfReportCount);
     UkeKbdWriteParamDword(L"VhfKbdCount", ctx->VhfKbdCount);
     UkeKbdWriteParamDword(L"VhfNonZeroKbdCount", ctx->VhfNonZeroKbdCount);
@@ -2590,6 +2605,7 @@ static VOID EvtDiagWorkItem(_In_ WDFWORKITEM WorkItem)
     UkeKbdWriteParamDword(L"ProbeKbdVerCount", (ULONG)InterlockedCompareExchange(&ctx->ProbeKbdVerCount, 0, 0));
     if (ctx->TlmmPin116 != NULL) {
         UkeKbdWriteParamDword(L"IrqPinLevel", READ_REGISTER_ULONG(&ctx->TlmmPin116[1U]) & 1U);
+        UkeKbdWriteParamDword(L"IrqPinConfig", READ_REGISTER_ULONG(&ctx->TlmmPin116[2U]));
         UkeKbdWriteParamDword(L"IrqPinLatched", READ_REGISTER_ULONG(&ctx->TlmmPin116[3U]) & 1U);
     }
     UkeKbdWriteParamDword(L"ProbeCount", (ULONG)InterlockedCompareExchange(&ctx->ProbeCount, 0, 0));
@@ -2781,6 +2797,13 @@ static BOOLEAN UkeKbdHealthWatchdog(_In_ PUKE_KBD_CTX Ctx)
     if (lastInput != 0LL && now >= (ULONGLONG)lastInput &&
         (now - (ULONGLONG)lastInput) >= UKE_KBD_HEALTH_INPUT_ARM_WINDOW_100NS) {
         InterlockedExchange(&Ctx->ReleaseLostInputPending, 1);
+        if (Ctx->TlmmPin116 != NULL) {
+            BOOLEAN latched = (READ_REGISTER_ULONG(&Ctx->TlmmPin116[3U]) & 1U) != 0U;
+            BOOLEAN high = (READ_REGISTER_ULONG(&Ctx->TlmmPin116[1U]) & 1U) != 0U;
+            if (UkeKbdIrqCheckNeeded(TRUE, latched, high, FALSE)) {
+                InterlockedExchange(&Ctx->IrqPending, 1);
+            }
+        }
         return TRUE;
     }
     return FALSE;
@@ -2862,6 +2885,9 @@ static VOID EvtDiagTimer(_In_ WDFTIMER Timer)
     KeReleaseSpinLock(&ctx->TimerLock, irql);
 
     read = UkeKbdHealthWatchdog(ctx);
+    if (ctx->HostInitDone != 0 && ctx->PogoConnected != 0 && ctx->TlmmPin116 != NULL) {
+        UkeKbdArmIrqGuard(ctx, FALSE, FALSE);
+    }
     last = InterlockedCompareExchange64(&ctx->LastFwRetryTick, 0, 0);
     if (ctx->BootloaderRetryPending != 0 && ctx->FwRetryInProgress == 0 &&
         (last == 0 || now >= (ULONGLONG)last + UKE_KBD_FW_RETRY_INTERVAL_100NS)) {
@@ -3086,6 +3112,7 @@ static NTSTATUS EvtDevicePrepareHardware(
 {
     PUKE_KBD_CTX ctx = UkeKbdGetCtx(Device);
     ULONG i, count = WdfCmResourceListGetCount(ResourcesTranslated);
+    WDFINTERRUPT interrupt = NULL;
     NTSTATUS status;
 
     UkeKbdRecordStep(UKE_KBD_STEP_PREPARE_HW);
@@ -3095,6 +3122,9 @@ static NTSTATUS EvtDevicePrepareHardware(
 
     for (i = 0U; i < count; ++i) {
         PCM_PARTIAL_RESOURCE_DESCRIPTOR desc = WdfCmResourceListGetDescriptor(ResourcesTranslated, i);
+        if (desc == NULL) {
+            continue;
+        }
         if (desc->Type == CmResourceTypeConnection &&
             desc->u.Connection.Class == CM_RESOURCE_CONNECTION_CLASS_SERIAL &&
             desc->u.Connection.Type == CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C &&
@@ -3114,20 +3144,28 @@ static NTSTATUS EvtDevicePrepareHardware(
                 ctx->GpioStatusConnId.HighPart = desc->u.Connection.IdHighPart;
                 ctx->HasGpioStatus = TRUE;
             }
-        } else if (desc->Type == CmResourceTypeInterrupt && ctx->Interrupt == NULL) {
+        } else if (desc->Type == CmResourceTypeInterrupt && interrupt == NULL) {
             WDF_INTERRUPT_CONFIG irqCfg;
+            if (ctx->Interrupt != NULL) {
+                WdfObjectDelete(ctx->Interrupt);
+                ctx->Interrupt = NULL;
+            }
             WDF_INTERRUPT_CONFIG_INIT(&irqCfg, EvtInterruptIsr, NULL);
             irqCfg.InterruptRaw = WdfCmResourceListGetDescriptor(ResourcesRaw, i);
             irqCfg.InterruptTranslated = desc;
             irqCfg.PassiveHandling = TRUE;
-            status = WdfInterruptCreate(Device, &irqCfg, WDF_NO_OBJECT_ATTRIBUTES, &ctx->Interrupt);
+            irqCfg.EvtInterruptEnable = EvtInterruptEnable;
+            irqCfg.EvtInterruptDisable = EvtInterruptDisable;
+            status = WdfInterruptCreate(Device, &irqCfg, WDF_NO_OBJECT_ATTRIBUTES, &interrupt);
             if (!NT_SUCCESS(status)) {
+                UkeKbdRecordFailure(UKE_KBD_STEP_PREPARE_HW, status);
                 return status;
             }
+            ctx->Interrupt = interrupt;
         }
     }
 
-    if (!ctx->HasSpb) {
+    if (!ctx->HasSpb || interrupt == NULL) {
         UkeKbdRecordFailure(UKE_KBD_STEP_PREPARE_HW, STATUS_DEVICE_CONFIGURATION_ERROR);
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
@@ -3287,6 +3325,10 @@ static NTSTATUS EvtDeviceReleaseHardware(
         WdfObjectDelete(ctx->GpioStatusTarget);
         ctx->GpioStatusTarget = NULL;
     }
+    if (ctx->Interrupt != NULL) {
+        WdfObjectDelete(ctx->Interrupt);
+        ctx->Interrupt = NULL;
+    }
     if (ctx->TlmmPin116 != NULL) {
         MmUnmapIoSpace((PVOID)ctx->TlmmPin116, 0x1000U);
         ctx->TlmmPin116 = NULL;
@@ -3336,7 +3378,6 @@ static NTSTATUS EvtDeviceD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_ST
     InterlockedExchange(&ctx->InputStallTicks, 0);
     InterlockedExchange64(&ctx->LastInputTick, 0);
     UkeKbdHealthInit(&ctx->Health, ctx->VhfReportCount);
-    ctx->LowIrqTicks = 0U;
 
     status = UkeKbdEnsureTargetsOpen(Device, ctx);
     if (!NT_SUCCESS(status)) {
@@ -3434,12 +3475,23 @@ static NTSTATUS EvtDeviceSelfManagedIoRestart(_In_ WDFDEVICE Device)
     return STATUS_SUCCESS;
 }
 
+static VOID EvtDeviceSelfManagedIoCleanup(_In_ WDFDEVICE Device)
+{
+    PUKE_KBD_CTX ctx = UkeKbdGetCtx(Device);
+    InterlockedExchange(&ctx->DeviceReady, 0);
+    if (ctx->VhfHandle != NULL) {
+        VhfDelete(ctx->VhfHandle, TRUE);
+        ctx->VhfHandle = NULL;
+        ctx->VhfStarted = FALSE;
+    }
+}
+
 static VOID EvtDeviceCleanup(_In_ WDFOBJECT Object)
 {
     PUKE_KBD_CTX ctx = UkeKbdGetCtx((WDFDEVICE)Object);
     InterlockedExchange(&ctx->DeviceReady, 0);
     if (ctx->VhfHandle != NULL) {
-        VhfDelete(ctx->VhfHandle, TRUE);
+        VhfDelete(ctx->VhfHandle, (KeGetCurrentIrql() == PASSIVE_LEVEL) ? TRUE : FALSE);
         ctx->VhfHandle = NULL;
         ctx->VhfStarted = FALSE;
     }
@@ -3549,6 +3601,21 @@ static NTSTATUS EvtDriverDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INI
 
     UkeKbdRecordStep(UKE_KBD_STEP_DEVICE_ADD);
 
+    {
+        DECLARE_CONST_UNICODE_STRING(devName, L"\\Device\\UkeKbd");
+        status = WdfDeviceInitAssignName(DeviceInit, &devName);
+        if (!NT_SUCCESS(status)) {
+            UkeKbdRecordFailure(UKE_KBD_STEP_DEVICE_ADD, status);
+            return status;
+        }
+    }
+
+    status = WdfDeviceInitAssignSDDLString(DeviceInit, &SDDL_DEVOBJ_SYS_ALL_ADM_ALL);
+    if (!NT_SUCCESS(status)) {
+        UkeKbdRecordFailure(UKE_KBD_STEP_DEVICE_ADD, status);
+        return status;
+    }
+
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pnpCfg);
     pnpCfg.EvtDevicePrepareHardware = EvtDevicePrepareHardware;
     pnpCfg.EvtDeviceReleaseHardware = EvtDeviceReleaseHardware;
@@ -3556,6 +3623,7 @@ static NTSTATUS EvtDriverDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INI
     pnpCfg.EvtDeviceD0Exit = EvtDeviceD0Exit;
     pnpCfg.EvtDeviceSelfManagedIoInit = EvtDeviceSelfManagedIoInit;
     pnpCfg.EvtDeviceSelfManagedIoRestart = EvtDeviceSelfManagedIoRestart;
+    pnpCfg.EvtDeviceSelfManagedIoCleanup = EvtDeviceSelfManagedIoCleanup;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnpCfg);
 
     {

@@ -84,7 +84,6 @@ static inline int UkeKbdIrqGuardStep(uke_u32 *remaining, int current, int unheal
     return --*remaining == 0U ? UKE_KBD_IRQ_GUARD_READ : UKE_KBD_IRQ_GUARD_AGAIN;
 }
 
-
 /* Nanosic 803 ROM bootloader over I2C 0x4C (command prefix 0x5C) */
 #define UKE_KBD_BOOT_I2C_PREFIX     0x5CU
 #define UKE_KBD_BOOT_CMD_READ_ID    0x04U

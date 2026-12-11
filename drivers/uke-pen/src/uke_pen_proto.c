@@ -7,7 +7,7 @@
  *     - Logical Simple Haptics Controller (0x0E / 0x01):
  *         Feature Report ID 4 (51 bytes: Waveform List + Duration List + Cutoff)
  *         Output  Report ID 5 (7 bytes: Manual Trigger + Intensity + Repeat + Retrigger)
- *   Collection 2 (0x01 / 0x06): Shortcut Keyboard, Input Report ID 2 (3 bytes)
+ *   Collection 2 (0x01 / 0x06): Auxiliary Keyboard, Input Report ID 2 (3 bytes)
  *   Collection 3 (0x01 / 0x0E): Radial Controller (Interactive Control), Input Report ID 3 (3 bytes)
  */
 const uke_u8 g_UkePenHidDescriptor[UKE_PEN_DESC_LEN] = {
@@ -179,7 +179,7 @@ const uke_u8 g_UkePenHidDescriptor[UKE_PEN_DESC_LEN] = {
     0xC0U,                                /*   End Collection (Simple Haptics) */
     0xC0U,                                /* End Collection (Digitizer Pen) */
 
-    /* --- Collection 2: Shortcut Keyboard (Report ID 2: 3 bytes) --- */
+    /* --- Collection 2: Auxiliary Keyboard (Report ID 2: 3 bytes) --- */
     0x05U, 0x01U,                         /* Usage Page (Generic Desktop) */
     0x09U, 0x06U,                         /* Usage (Keyboard) */
     0xA1U, 0x01U,                         /* Collection (Application) */
@@ -479,27 +479,17 @@ static uke_u16 UkePenTwistFromMotionBody(const uke_u8 *body)
     return (uke_u16)angleCenti;
 }
 
-void UkePenCancelSqueeze(UKE_PEN_STATE *state)
+static void UkePenReleaseSqueeze(UKE_PEN_STATE *state)
 {
     state->SqueezeDown = 0U;
-    state->SqueezeHoldSent = 0U;
     state->SqueezePressTime = 0U;
     state->BarrelPressed = 0U;
 }
 
-static void UkePenAdvanceSqueeze(UKE_PEN_STATE *state, uke_u64 now)
+void UkePenReleaseSideButtons(UKE_PEN_STATE *state)
 {
-    if (!state->SqueezeDown || now < state->SqueezePressTime) {
-        return;
-    }
-    if (now - state->SqueezePressTime >= UKE_PEN_SQUEEZE_TIMEOUT) {
-        UkePenCancelSqueeze(state);
-    } else if (state->SqueezeMode == UKE_PEN_SQUEEZE_SHORTCUT &&
-               !state->SqueezeHoldSent &&
-               now - state->SqueezePressTime >= UKE_PEN_SQUEEZE_HOLD) {
-        UkePenAuxPushKeyTap(state, 0x08U, 0x6DU); /* Win+F18 */
-        state->SqueezeHoldSent = 1U;
-    }
+    UkePenReleaseSqueeze(state);
+    state->SecondaryBarrel = 0U;
 }
 
 static void UkePenHandleBodyGesture(UKE_PEN_STATE *state, uke_u8 code,
@@ -514,6 +504,9 @@ static void UkePenHandleBodyGesture(UKE_PEN_STATE *state, uke_u8 code,
         now - previousTime < UKE_PEN_SQUEEZE_TIMEOUT) {
         return;
     }
+    /* Report 2 carries one usage at a time. A new gesture also ends the
+     * previous secondary button press if the zero report was lost. */
+    state->SecondaryBarrel = 0U;
     if (code == 0x6EU) {
         code = (state->BleModel == UKE_PEN_MODEL_M80P) ? 0x05U : 0x01U;
     } else if (state->BleModel != UKE_PEN_MODEL_M80P) {
@@ -527,18 +520,13 @@ static void UkePenHandleBodyGesture(UKE_PEN_STATE *state, uke_u8 code,
 
     switch (code) {
     case 0x00U:
-        UkePenAdvanceSqueeze(state, now);
-        if (state->SqueezeDown && state->SqueezeMode == UKE_PEN_SQUEEZE_SHORTCUT &&
-            !state->SqueezeHoldSent) {
-            UkePenAuxPushKeyTap(state, 0x08U, 0x6FU); /* Win+F20 */
-        }
-        UkePenCancelSqueeze(state);
+        UkePenReleaseSideButtons(state);
         break;
     case 0x01U:
         if (!state->SqueezeDown) {
             state->SqueezeDown = 1U;
             state->SqueezePressTime = now;
-            state->BarrelPressed = (state->SqueezeMode == UKE_PEN_SQUEEZE_BARREL) ? 1U : 0U;
+            state->BarrelPressed = 1U;
         }
         break;
     case 0x02U: /* Double-tap on pen body */
@@ -548,7 +536,7 @@ static void UkePenHandleBodyGesture(UKE_PEN_STATE *state, uke_u8 code,
                 (void)UkePenHapticsEnqueue(state, 0x1003U, 80U, 1U, 0U, UKE_PEN_HAPTIC_DOUBLE_TAP, now);
             }
         } else if (state->DoubleTapMode == UKE_PEN_DOUBLE_TAP_SECONDARY) {
-            state->SecondaryBarrel = (state->SecondaryBarrel == 0U) ? 1U : 0U;
+            state->SecondaryBarrel = 1U;
             if (state->HapticsEnabled) {
                 (void)UkePenHapticsEnqueue(state, 0x1003U, 70U, 1U, 0U, UKE_PEN_HAPTIC_DOUBLE_TAP, now);
             }
@@ -572,11 +560,17 @@ static void UkePenHandleBodyGesture(UKE_PEN_STATE *state, uke_u8 code,
             (void)UkePenHapticsEnqueue(state, 0x1003U, 60U, 1U, 0U, 0x14U, now);
         }
         break;
-    case 0x05U: /* M80p / P81c upper shortcut button -> Win+F19 */
-        UkePenAuxPushKeyTap(state, 0x08U, 0x6EU);
+    case 0x05U: /* Legacy M80p Focus button */
+    case 0x06U: /* Legacy M80p secondary action */
+        if (state->BleModel == UKE_PEN_MODEL_M80P) {
+            UkePenAuxPushKeyTap(state, 0x08U, (code == 0x05U) ? 0x6EU : 0x6FU);
+        }
         break;
-    case 0x06U: /* Lower / secondary shortcut -> Win+F20 */
-        UkePenAuxPushKeyTap(state, 0x08U, 0x6FU);
+    case 0x4BU: /* M80p screenshot button */
+    case 0x4EU: /* M80p writing button */
+        if (state->BleModel == UKE_PEN_MODEL_M80P) {
+            UkePenAuxPushKeyTap(state, 0x08U, (code == 0x4BU) ? 0x6FU : 0x6DU);
+        }
         break;
     case 0x4BU: /* M80p screenshot button */
     case 0x4EU: /* M80p writing button */
@@ -675,9 +669,10 @@ void UkePenSetConfig(
     if (state == 0) {
         return;
     }
-    state->DoubleTapMode = (doubleTapMode <= UKE_PEN_DOUBLE_TAP_SHORTCUT)
+    /* Retired shortcut mode (3) is still present in older configurations. */
+    state->DoubleTapMode = (doubleTapMode <= UKE_PEN_DOUBLE_TAP_DISABLED)
         ? doubleTapMode
-        : UKE_PEN_DOUBLE_TAP_SHORTCUT;
+        : UKE_PEN_DOUBLE_TAP_SECONDARY;
     state->SlideMode = (slideMode <= UKE_PEN_SLIDE_DISABLED)
         ? slideMode
         : UKE_PEN_SLIDE_RADIAL;
@@ -710,8 +705,7 @@ void UkePenReset(UKE_PEN_STATE *state)
     *state = (UKE_PEN_STATE){0};
     state->PanelMaxX = (uke_u16)UKE_PEN_X_MAX;
     state->PanelMaxY = (uke_u16)UKE_PEN_Y_MAX;
-    state->DoubleTapMode = UKE_PEN_DOUBLE_TAP_SHORTCUT;
-    state->SqueezeMode = UKE_PEN_SQUEEZE_SHORTCUT;
+    state->DoubleTapMode = UKE_PEN_DOUBLE_TAP_SECONDARY;
     state->SlideMode = UKE_PEN_SLIDE_RADIAL;
     state->HapticsEnabled = 1U;
     state->TwistMode = UKE_PEN_TWIST_DEFAULT;
@@ -1422,10 +1416,11 @@ uke_u64 UkePenNextDeadline(const UKE_PEN_STATE *state)
         UkePenConsiderDeadline(&deadline, state->LiftTime + UKE_PEN_LIFT_CONFIRM);
     }
     if (state->SqueezeDown != 0U) {
-        if (state->SqueezeMode == UKE_PEN_SQUEEZE_SHORTCUT && !state->SqueezeHoldSent) {
-            UkePenConsiderDeadline(&deadline, state->SqueezePressTime + UKE_PEN_SQUEEZE_HOLD);
-        }
         UkePenConsiderDeadline(&deadline, state->SqueezePressTime + UKE_PEN_SQUEEZE_TIMEOUT);
+    }
+    if (state->SecondaryBarrel != 0U) {
+        UkePenConsiderDeadline(&deadline, state->BleLastTime[UkePenBleSlot(UKE_PEN_BLE_ID_BODY)] +
+                                           UKE_PEN_SECONDARY_BUTTON_TIMEOUT);
     }
     return deadline;
 }
@@ -1444,7 +1439,13 @@ int UkePenTick(
         out = &scratch;
     }
 
-    UkePenAdvanceSqueeze(state, now);
+    if (state->SqueezeDown && now >= state->SqueezePressTime + UKE_PEN_SQUEEZE_TIMEOUT) {
+        UkePenReleaseSqueeze(state);
+    }
+    if (state->SecondaryBarrel && now >= state->BleLastTime[UkePenBleSlot(UKE_PEN_BLE_ID_BODY)] +
+                                         UKE_PEN_SECONDARY_BUTTON_TIMEOUT) {
+        state->SecondaryBarrel = 0U;
+    }
 
     if (state->PanelValid &&
         now >= state->PanelLastTime &&
@@ -1509,7 +1510,7 @@ int UkePenBleDisconnect(
     state->BleLastTime[0] = 0U;
     state->BleLastTime[1] = 0U;
     state->BleLastTime[2] = 0U;
-    UkePenCancelSqueeze(state);
+    UkePenReleaseSideButtons(state);
     state->LastBodyCode = 0U;
     UkePenClearBleFifo(state);
     if (state->HandFusionActive && state->PanelTip) {
@@ -1539,7 +1540,7 @@ void UkePenSetBleConnected(
         state->BleLastTime[0] = 0U;
         state->BleLastTime[1] = 0U;
         state->BleLastTime[2] = 0U;
-        UkePenCancelSqueeze(state);
+        UkePenReleaseSideButtons(state);
         state->LastBodyCode = 0U;
         UkePenClearBleFifo(state);
         if (state->HandFusionActive && state->PanelTip) {

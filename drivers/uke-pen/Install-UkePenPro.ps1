@@ -81,11 +81,9 @@ Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object {
         Set-ItemProperty -Path $devParam -Name "PenPanelSource" -Type DWord -Value 1
         Set-ItemProperty -Path $devParam -Name "PenHandParse" -Type DWord -Value 1
         Set-ItemProperty -Path $devParam -Name "PenOnsetWait" -Type DWord -Value 1
-        # Select the Windows pen shortcuts by default. Existing explicit
-        # squeeze preferences survive reinstall and driver replacement.
-        Set-ItemProperty -Path $devParam -Name "PenDoubleTapMode" -Type DWord -Value 3
-        if ($null -eq (Get-ItemPropertyValue -Path $devParam -Name "PenSqueezeMode" -ErrorAction SilentlyContinue)) {
-            Set-ItemProperty -Path $devParam -Name "PenSqueezeMode" -Type DWord -Value 1
+        $doubleTapMode = Get-ItemPropertyValue -Path $devParam -Name "PenDoubleTapMode" -ErrorAction SilentlyContinue
+        if ($null -eq $doubleTapMode -or $doubleTapMode -eq 3) {
+            Set-ItemProperty -Path $devParam -Name "PenDoubleTapMode" -Type DWord -Value 1
         }
         Set-ItemProperty -Path $devParam -Name "PenSlideMode" -Type DWord -Value 0
         Set-ItemProperty -Path $devParam -Name "PenHapticsEnabled" -Type DWord -Value 1

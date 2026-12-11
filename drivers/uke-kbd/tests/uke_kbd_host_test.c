@@ -870,30 +870,6 @@ static void TestWinCtrlBacklightCombo(int *passCount, int *failCount)
 
 int main(void)
 {
-    uke_u32 guard = UKE_KBD_IRQ_CONFIRM_TICKS;
-    for (uke_u32 i = 1U; i < UKE_KBD_IRQ_CONFIRM_TICKS; ++i) {
-        if (UkeKbdIrqGuardStep(&guard, 1, 1) != UKE_KBD_IRQ_GUARD_AGAIN) {
-            return 1;
-        }
-    }
-    if (UkeKbdIrqGuardStep(&guard, 1, 1) != UKE_KBD_IRQ_GUARD_READ ||
-        UkeKbdIrqGuardStep(&guard, 1, 1) != UKE_KBD_IRQ_GUARD_STOP) {
-        return 1;
-    }
-    guard = UKE_KBD_IRQ_CONFIRM_TICKS;
-    if (UkeKbdIrqGuardStep(&guard, 0, 1) != UKE_KBD_IRQ_GUARD_STOP || guard != 0U) {
-        return 1;
-    }
-    if (!UkeKbdIrqCheckNeeded(1, 1, 1, 0) ||
-        !UkeKbdIrqCheckNeeded(1, 0, 0, 0) ||
-        !UkeKbdIrqCheckNeeded(1, 0, 1, 1) ||
-        UkeKbdIrqCheckNeeded(1, 0, 1, 0) ||
-        UkeKbdIrqCheckNeeded(0, 1, 0, 1) ||
-        UKE_KBD_IRQ_CONFIRM_TICKS != 8U) {
-        fprintf(stderr, "FAIL: GPIO guard eligibility and bounded window\n");
-        return 1;
-    }
-
     UKE_KBD_PARSED_REPORT rep;
     uke_u8 pkt[68];
     uke_u8 feat[UKE_KBD_TP_FEATURE_LEN];

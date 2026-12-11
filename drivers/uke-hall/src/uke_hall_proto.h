@@ -148,3 +148,17 @@ int UkeHallDebounceSample(
     uke_u8 sampleRaw,
     uke_u8 requiredSamples
 );
+
+/* Delay after starting or sampling. Zero means the timer stays stopped. */
+static inline uke_u32 UkeHallPollDelay(int inD0, int timerEnabled, int displayOff, int lidDebouncing)
+{
+    if (!inD0 || !timerEnabled) {
+        return 0U;
+    }
+    return displayOff && !lidDebouncing ? 500U : 100U;
+}
+
+static inline int UkeHallD0NeedsSample(int initialized, int timerEnabled, int initialSamplePending)
+{
+    return initialized && (timerEnabled || initialSamplePending);
+}

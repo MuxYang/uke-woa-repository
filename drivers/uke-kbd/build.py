@@ -143,7 +143,7 @@ def main() -> None:
             "/link", "/driver", "/subsystem:native", "/entry:FxDriverEntry",
             "/nodefaultlib", "/incremental:no", "/integritycheck",
             "bufferoverflowfastfailk.lib",
-            "wdfdriverentry.lib", "wdfldr.lib", "vhfkm.lib", "libcntpr.lib",
+            "wdfdriverentry.lib", "wdfldr.lib", "vhfkm.lib", "wdmsec.lib", "libcntpr.lib",
             "ntoskrnl.lib", "hal.lib",
         ],
         OUT_ARM64, env_arm64, OUT_ARM64 / "build.log",

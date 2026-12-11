@@ -243,44 +243,63 @@ static NTSTATUS UkeIrTransmitSpiWords(_Inout_ PUKE_IR_CTX Ctx, _In_reads_(WordCo
         KeMemoryBarrier();
 
         deadline = (KeQueryInterruptTime() / 10000ULL) + 800ULL;
-        while (byteIdx < totalBytes) {
-            UINT32 used = SeRd(Ctx, GENI_TX_FIFO_STATUS) & 0x01FFFFFFU;
-            if (used < 15U) {
-                UINT32 fifoWord = 0U;
-                UINT32 j;
-                for (j = 0U; j < 4U && byteIdx < totalBytes; ++j, ++byteIdx) {
-                    UINT16 w16 = Words[byteIdx >> 1U];
-                    UINT8 b = ((byteIdx & 1U) == 0U) ? (UINT8)(w16 >> 8U) : (UINT8)(w16 & 0xFFU);
-                    fifoWord |= ((UINT32)b << (8U * j));
+        {
+            UINT32 spinCount = 0U;
+            while (byteIdx < totalBytes) {
+                UINT32 used = SeRd(Ctx, GENI_TX_FIFO_STATUS) & 0x01FFFFFFU;
+                if (used < 15U) {
+                    UINT32 fifoWord = 0U;
+                    UINT32 j;
+                    for (j = 0U; j < 4U && byteIdx < totalBytes; ++j, ++byteIdx) {
+                        UINT16 w16 = Words[byteIdx >> 1U];
+                        UINT8 b = ((byteIdx & 1U) == 0U) ? (UINT8)(w16 >> 8U) : (UINT8)(w16 & 0xFFU);
+                        fifoWord |= ((UINT32)b << (8U * j));
+                    }
+                    SeWr(Ctx, GENI_TX_FIFO0, fifoWord);
+                    spinCount = 0U;
+                } else {
+                    if ((KeQueryInterruptTime() / 10000ULL) >= deadline) {
+                        IrWriteDword(L"TimeoutPhase", 1U);
+                        IrWriteDword(L"TimeoutIdx", byteIdx);
+                        IrWriteDword(L"TimeoutGeniStatus", SeRd(Ctx, GENI_STATUS));
+                        IrWriteDword(L"TimeoutMIrq", SeRd(Ctx, GENI_M_IRQ_STATUS));
+                        IrWriteDword(L"TimeoutTxFifo", SeRd(Ctx, GENI_TX_FIFO_STATUS));
+                        SeWr(Ctx, GENI_M_CMD_CTRL, (1U << 2U));
+                        return STATUS_IO_TIMEOUT;
+                    }
+                    if (++spinCount > 32U && KeGetCurrentIrql() == PASSIVE_LEVEL) {
+                        LARGE_INTEGER delay;
+                        delay.QuadPart = -10000LL; /* 1 ms yield */
+                        KeDelayExecutionThread(KernelMode, FALSE, &delay);
+                    } else {
+                        KeStallExecutionProcessor(5U);
+                    }
                 }
-                SeWr(Ctx, GENI_TX_FIFO0, fifoWord);
-            } else {
-                if ((KeQueryInterruptTime() / 10000ULL) >= deadline) {
-                    IrWriteDword(L"TimeoutPhase", 1U);
-                    IrWriteDword(L"TimeoutIdx", byteIdx);
-                    IrWriteDword(L"TimeoutGeniStatus", SeRd(Ctx, GENI_STATUS));
-                    IrWriteDword(L"TimeoutMIrq", SeRd(Ctx, GENI_M_IRQ_STATUS));
-                    IrWriteDword(L"TimeoutTxFifo", SeRd(Ctx, GENI_TX_FIFO_STATUS));
-                    SeWr(Ctx, GENI_M_CMD_CTRL, (1U << 2U));
-                    return STATUS_IO_TIMEOUT;
-                }
-                KeStallExecutionProcessor(5U);
             }
         }
         idx = WordCount;
     }
 
-    while ((SeRd(Ctx, GENI_M_IRQ_STATUS) & 1U) == 0U) {
-        if ((KeQueryInterruptTime() / 10000ULL) >= deadline) {
-            IrWriteDword(L"TimeoutPhase", 2U);
-            IrWriteDword(L"TimeoutIdx", idx);
-            IrWriteDword(L"TimeoutGeniStatus", SeRd(Ctx, GENI_STATUS));
-            IrWriteDword(L"TimeoutMIrq", SeRd(Ctx, GENI_M_IRQ_STATUS));
-            IrWriteDword(L"TimeoutTxFifo", SeRd(Ctx, GENI_TX_FIFO_STATUS));
-            SeWr(Ctx, GENI_M_CMD_CTRL, (1U << 2U));
-            return STATUS_IO_TIMEOUT;
+    {
+        UINT32 doneSpins = 0U;
+        while ((SeRd(Ctx, GENI_M_IRQ_STATUS) & 1U) == 0U) {
+            if ((KeQueryInterruptTime() / 10000ULL) >= deadline) {
+                IrWriteDword(L"TimeoutPhase", 2U);
+                IrWriteDword(L"TimeoutIdx", idx);
+                IrWriteDword(L"TimeoutGeniStatus", SeRd(Ctx, GENI_STATUS));
+                IrWriteDword(L"TimeoutMIrq", SeRd(Ctx, GENI_M_IRQ_STATUS));
+                IrWriteDword(L"TimeoutTxFifo", SeRd(Ctx, GENI_TX_FIFO_STATUS));
+                SeWr(Ctx, GENI_M_CMD_CTRL, (1U << 2U));
+                return STATUS_IO_TIMEOUT;
+            }
+            if (++doneSpins > 16U && KeGetCurrentIrql() == PASSIVE_LEVEL) {
+                LARGE_INTEGER delay;
+                delay.QuadPart = -10000LL; /* 1 ms yield */
+                KeDelayExecutionThread(KernelMode, FALSE, &delay);
+            } else {
+                KeStallExecutionProcessor(20U);
+            }
         }
-        KeStallExecutionProcessor(20U);
     }
     SeWr(Ctx, GENI_M_IRQ_CLEAR, 0xFFFFFFFFU);
     Ctx->TxCount++;
@@ -325,13 +344,17 @@ static VOID EvtIoDeviceControl(
             UINT32 pulses[70];
             UINT32 carrier = req->CarrierHz ? req->CarrierHz : UKE_IR_DEFAULT_CARRIER_HZ;
             UINT32 duty    = req->DutyPct ? req->DutyPct : UKE_IR_DEFAULT_DUTY_PCT;
-            UINT32 np = UkeIrBuildNecPulses(req->Address, req->Command, pulses, 70U);
-            UINT32 nw = UkeIrEncodeSpiWords(pulses, np, carrier, duty, 0U, ctx->WordBuf, UKE_IR_MAX_SPI_WORDS);
-            if (nw == 0U) {
+            if (carrier < 10000U || carrier > 100000U) {
                 st = STATUS_INVALID_PARAMETER;
             } else {
-                st = UkeIrTransmitSpiWords(ctx, ctx->WordBuf, nw, carrier);
-                ctx->LastError = (UINT32)st;
+                UINT32 np = UkeIrBuildNecPulses(req->Address, req->Command, pulses, 70U);
+                UINT32 nw = UkeIrEncodeSpiWords(pulses, np, carrier, duty, 0U, ctx->WordBuf, UKE_IR_MAX_SPI_WORDS);
+                if (nw == 0U) {
+                    st = STATUS_INVALID_PARAMETER;
+                } else {
+                    st = UkeIrTransmitSpiWords(ctx, ctx->WordBuf, nw, carrier);
+                    ctx->LastError = (UINT32)st;
+                }
             }
         }
         break;
@@ -342,12 +365,16 @@ static VOID EvtIoDeviceControl(
         if (NT_SUCCESS(st)) {
             UINT32 carrier = req->CarrierHz ? req->CarrierHz : UKE_IR_DEFAULT_CARRIER_HZ;
             UINT32 duty    = req->DutyPct ? req->DutyPct : UKE_IR_DEFAULT_DUTY_PCT;
-            UINT32 nw = UkeIrEncodeSpiWords(req->PulsesUs, req->Count, carrier, duty, 0U, ctx->WordBuf, UKE_IR_MAX_SPI_WORDS);
-            if (nw == 0U) {
+            if (carrier < 10000U || carrier > 100000U) {
                 st = STATUS_INVALID_PARAMETER;
             } else {
-                st = UkeIrTransmitSpiWords(ctx, ctx->WordBuf, nw, carrier);
-                ctx->LastError = (UINT32)st;
+                UINT32 nw = UkeIrEncodeSpiWords(req->PulsesUs, req->Count, carrier, duty, 0U, ctx->WordBuf, UKE_IR_MAX_SPI_WORDS);
+                if (nw == 0U) {
+                    st = STATUS_INVALID_PARAMETER;
+                } else {
+                    st = UkeIrTransmitSpiWords(ctx, ctx->WordBuf, nw, carrier);
+                    ctx->LastError = (UINT32)st;
+                }
             }
         }
         break;
@@ -397,6 +424,37 @@ static NTSTATUS EvtReleaseHardware(_In_ WDFDEVICE Device, _In_ WDFCMRESLIST Tran
     return STATUS_SUCCESS;
 }
 
+static NTSTATUS EvtD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE PreviousState)
+{
+    PUKE_IR_CTX ctx = UkeIrGetCtx(Device);
+    if (PreviousState != WdfPowerDeviceD0 && ctx->SeBase != NULL && !ctx->ClocksReady) {
+        NTSTATUS st = UkeArbClkVoteByGccOffset(&ctx->Arb, UKE_IR_GCC_VOTE_OFF, UKE_IR_GCC_VOTE_MASK, TRUE);
+        if (NT_SUCCESS(st)) {
+            UINT32 tries, cbcr = 0U;
+            for (tries = 0U; tries < 200U; ++tries) {
+                (void)MapRd32(UKE_IR_GCC_BASE + UKE_IR_GCC_SE1_CBCR_OFF, &cbcr);
+                if ((cbcr & 0x80000000U) == 0U) {
+                    ctx->ClocksReady = 1U;
+                    break;
+                }
+                KeStallExecutionProcessor(50U);
+            }
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS EvtD0Exit(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE TargetState)
+{
+    PUKE_IR_CTX ctx = UkeIrGetCtx(Device);
+    UNREFERENCED_PARAMETER(TargetState);
+    if (ctx->ClocksReady) {
+        (void)UkeArbClkVoteByGccOffset(&ctx->Arb, UKE_IR_GCC_VOTE_OFF, UKE_IR_GCC_VOTE_MASK, FALSE);
+        ctx->ClocksReady = 0U;
+    }
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS EvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT DeviceInit)
 {
     WDF_PNPPOWER_EVENT_CALLBACKS pnp;
@@ -418,6 +476,8 @@ static NTSTATUS EvtDeviceAdd(_In_ WDFDRIVER Driver, _Inout_ PWDFDEVICE_INIT Devi
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&pnp);
     pnp.EvtDevicePrepareHardware = EvtPrepareHardware;
     pnp.EvtDeviceReleaseHardware = EvtReleaseHardware;
+    pnp.EvtDeviceD0Entry = EvtD0Entry;
+    pnp.EvtDeviceD0Exit = EvtD0Exit;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnp);
 
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&attrs, UKE_IR_CTX);

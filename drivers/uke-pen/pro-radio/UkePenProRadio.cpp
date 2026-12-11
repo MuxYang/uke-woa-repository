@@ -91,10 +91,8 @@ struct PenSettings {
     uint32_t hapticLevel       = 3; /* 0..5 (0=off, 1..5 strength) */
     uint32_t writeTexture      = 0; /* 0=off, 1=pencil, 2=eraser, 3=ballpoint, 4=fountain */
     uint32_t writeTextureLevel = 3; /* 1..5 */
-    uint32_t doubleTapMode     = UKE_PEN_DOUBLE_TAP_SHORTCUT;
-    uint32_t squeezeMode       = UKE_PEN_SQUEEZE_SHORTCUT;
+    uint32_t doubleTapMode     = UKE_PEN_DOUBLE_TAP_SECONDARY;
     bool overrideDoubleTapMode = false;
-    bool overrideSqueezeMode   = false;
     uint32_t slideMode         = UKE_PEN_SLIDE_RADIAL;
     uint32_t twistMode         = UKE_PEN_TWIST_DEFAULT;
     uint32_t actProSqueeze     = PEN_ACT_UNDO;
@@ -218,10 +216,11 @@ static PenSettings LoadPenSettings()
         s.hapticLevel       = rd(L"HapticLevel",       3, 5);
         s.writeTexture      = rd(L"WriteTexture",      0, 4);
         s.writeTextureLevel = std::max<uint32_t>(1, rd(L"WriteTextureLevel", 3, 5));
-        s.doubleTapMode     = rd(L"DoubleTapMode", UKE_PEN_DOUBLE_TAP_SHORTCUT,
-                                  UKE_PEN_DOUBLE_TAP_SHORTCUT, &s.overrideDoubleTapMode);
-        s.squeezeMode       = rd(L"SqueezeMode", UKE_PEN_SQUEEZE_SHORTCUT,
-                                  UKE_PEN_SQUEEZE_SHORTCUT, &s.overrideSqueezeMode);
+        s.doubleTapMode     = rd(L"DoubleTapMode", UKE_PEN_DOUBLE_TAP_SECONDARY,
+                                  UINT32_MAX, &s.overrideDoubleTapMode);
+        if (s.doubleTapMode > UKE_PEN_DOUBLE_TAP_DISABLED) {
+            s.doubleTapMode = UKE_PEN_DOUBLE_TAP_SECONDARY;
+        }
         s.slideMode         = rd(L"SlideMode",         UKE_PEN_SLIDE_RADIAL,      UKE_PEN_SLIDE_DISABLED);
         s.twistMode         = rd(L"TwistMode",         UKE_PEN_TWIST_DEFAULT,     UKE_PEN_TWIST_IMU);
         s.actProSqueeze     = rd(L"ActProSqueeze",     PEN_ACT_UNDO,       PEN_ACT_PASSTHROUGH);
@@ -374,8 +373,6 @@ static void SyncConfigToKernel(const PenSettings &s)
     cfg.HapticsEnabled = (s.hapticLevel > 0U) ? 1U : 0U;
     cfg.TwistMode = (UCHAR)s.twistMode;
     if (!s.overrideDoubleTapMode) cfg.ConfigFlags |= UKE_PEN_CONFIG_KEEP_DOUBLE_TAP;
-    if (s.overrideSqueezeMode) cfg.ConfigFlags |= UKE_PEN_CONFIG_SET_SQUEEZE_MODE;
-    cfg.SqueezeMode = (UCHAR)s.squeezeMode;
     (void)SendPenKernelIoctl(IOCTL_UKE_PEN_SET_CONFIG, &cfg, (DWORD)sizeof(cfg));
 }
 

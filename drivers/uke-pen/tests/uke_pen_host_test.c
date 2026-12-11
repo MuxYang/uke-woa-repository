@@ -938,7 +938,6 @@ static void TestNativeGesturesAndRadial(void)
     UkePenSetBlePressureMax(&st, UKE_PEN_PRESSURE_P81C_RAW_MAX);
 
     /* Squeeze down/up maps to Barrel and auto-clears after 5s timeout if release is lost. */
-    UkePenSetSqueezeMode(&st, UKE_PEN_SQUEEZE_BARREL);
     UkePenSetConfig(&st, UKE_PEN_DOUBLE_TAP_ERASER, UKE_PEN_SLIDE_RADIAL, 1U, 0U);
     body1[0] = 0x01U;
     CHECK_EQ(UkePenBleAccept(&st, UKE_PEN_BLE_ID_BODY, body1, 1U, MS(10)), 1);
@@ -992,6 +991,7 @@ static void TestNativeGesturesAndRadial(void)
     CHECK_EQ(aux.Data[2], 0U);
 
     /* M80p 0x05 emits Win+F19 press + release. */
+    st.BleModel = UKE_PEN_MODEL_M80P;
     body1[0] = 0x05U;
     CHECK_EQ(UkePenBleAccept(&st, UKE_PEN_BLE_ID_BODY, body1, 1U, MS(5090)), 1);
     CHECK_EQ(UkePenAuxPop(&st, &aux), 1);
@@ -1016,7 +1016,7 @@ static void CheckShortcut(UKE_PEN_STATE *st, uke_u8 key)
     CHECK_EQ(st->AuxCount, 0U);
 }
 
-static void TestP81cKeyboardReports(void)
+static void TestP81cSideButtons(void)
 {
     UKE_PEN_STATE st;
     UKE_PEN_REPORT rep;
@@ -1024,56 +1024,62 @@ static void TestP81cKeyboardReports(void)
     UKE_PEN_HAPTIC_ITEM haptic;
     const uke_u8 squeeze = 0x6EU, doubleTap = 0x58U, release = 0U;
     const uke_u8 slideUp = 0x61U, slideDown = 0x5BU, pageUp = 0x4BU, pageDown = 0x4EU;
+    const uke_u8 legacyShortcut[] = {0x05U, 0x06U};
+    uke_u8 packed[UKE_PEN_REPORT_LEN];
 
     UkePenReset(&st);
     st.BleModel = UKE_PEN_MODEL_P81C;
+    CHECK_EQ(st.DoubleTapMode, UKE_PEN_DOUBLE_TAP_SECONDARY);
+    UkePenSetConfig(&st, 3U, UKE_PEN_SLIDE_RADIAL, 1U, UKE_PEN_TWIST_DEFAULT);
+    CHECK_EQ(st.DoubleTapMode, UKE_PEN_DOUBLE_TAP_SECONDARY); /* Upgrade from 1.0.0.14. */
     CHECK_EQ(UkePenBleAccept(&st, 2, &squeeze, 1, MS(10)), 1);
-    CHECK(UkePenNextDeadline(&st) == MS(510));
+    CHECK(UkePenNextDeadline(&st) == MS(5010));
     CHECK_EQ(UkePenBleAccept(&st, 2, &squeeze, 1, MS(30)), 1);
-    CHECK(UkePenNextDeadline(&st) == MS(510));
-    (void)UkePenTick(&st, MS(508), &rep);
-    CHECK_EQ(st.AuxCount, 0U);
-    CHECK_EQ(UkePenBleAccept(&st, 2, &release, 1, MS(509)), 1);
-    UkePenBuildReport(&st, MS(509), &rep);
+    CHECK(UkePenNextDeadline(&st) == MS(5010));
+    UkePenBuildReport(&st, MS(30), &rep);
     CHECK_EQ(rep.InRange, 0U);
     CHECK_EQ(rep.Barrel, 0U);
-    CheckShortcut(&st, 0x6FU);
+    CHECK_EQ(UkePenHandFuse(&st, 1U, 1U, 1000U, 1000U, 0, 0, MS(40), &rep), 1);
+    UkePenPackReport(&rep, packed);
+    CHECK_EQ(packed[1], UKE_PEN_FLAG_INRANGE | UKE_PEN_FLAG_BARREL);
+    CHECK_EQ(UkePenBleAccept(&st, 2, &release, 1, MS(50)), 1);
+    UkePenBuildReport(&st, MS(50), &rep);
+    UkePenPackReport(&rep, packed);
+    CHECK_EQ(packed[1], UKE_PEN_FLAG_INRANGE);
     CHECK_EQ(st.HapticCount, 0U);
-    CHECK_EQ(UkePenBleAccept(&st, 2, &release, 1, MS(510)), 1);
     CHECK_EQ(st.AuxCount, 0U);
 
+    /* Holding a squeeze past the old shortcut threshold stays a barrel press. */
     CHECK_EQ(UkePenBleAccept(&st, 2, &squeeze, 1, MS(600)), 1);
-    CHECK(UkePenNextDeadline(&st) == MS(1100));
+    (void)UkePenHandFuse(&st, 1U, 1U, 1000U, 1000U, 0, 0, MS(1099), &rep);
     (void)UkePenTick(&st, MS(1100), &rep);
-    CHECK_EQ(rep.InRange, 0U);
-    CheckShortcut(&st, 0x6DU);
-    CHECK(UkePenNextDeadline(&st) == MS(5600));
+    CHECK_EQ(rep.Barrel, 1U);
     CHECK_EQ(UkePenBleAccept(&st, 2, &release, 1, MS(1150)), 1);
+    UkePenBuildReport(&st, MS(1150), &rep);
+    CHECK_EQ(rep.Barrel, 0U);
     CHECK_EQ(st.AuxCount, 0U);
-    CHECK_EQ(st.HapticCount, 0U);
 
-    /* Release at the boundary before the work item runs still emits only hold. */
-    CHECK_EQ(UkePenBleAccept(&st, 2, &squeeze, 1, MS(1200)), 1);
-    CHECK_EQ(UkePenBleAccept(&st, 2, &release, 1, MS(1700)), 1);
-    CheckShortcut(&st, 0x6DU);
     CHECK_EQ(UkePenBleAccept(&st, 2, &squeeze, 1, MS(1800)), 1);
-    (void)UkePenTick(&st, MS(2300), &rep);
-    CheckShortcut(&st, 0x6DU);
     (void)UkePenTick(&st, MS(6800), &rep);
     CHECK_EQ(st.SqueezeDown, 0U);
     CHECK(UkePenNextDeadline(&st) == 0U);
     CHECK_EQ(st.AuxCount, 0U);
 
+    (void)UkePenHandFuse(&st, 1U, 1U, 1000U, 1000U, 0, 0, MS(6999), &rep);
     CHECK_EQ(UkePenBleAccept(&st, 2, &doubleTap, 1, MS(7000)), 1);
     CHECK_EQ(st.LastBodyCode, 0x58U);
     CHECK_EQ(st.EraserMode, 0U);
-    CheckShortcut(&st, 0x6EU);
+    UkePenBuildReport(&st, MS(7000), &rep);
+    UkePenPackReport(&rep, packed);
+    CHECK_EQ(packed[1], UKE_PEN_FLAG_INRANGE | UKE_PEN_FLAG_SECONDARY_BARREL);
     CHECK_EQ(UkePenHapticsDequeue(&st, MS(7001), &haptic), 1);
     CHECK_EQ(haptic.Fe11Texture, UKE_PEN_HAPTIC_DOUBLE_TAP);
     CHECK_EQ(UkePenBleAccept(&st, 2, &doubleTap, 1, MS(7020)), 1);
     CHECK_EQ(st.AuxCount, 0U);
     CHECK_EQ(st.HapticCount, 0U);
     CHECK_EQ(UkePenBleAccept(&st, 2, &release, 1, MS(7070)), 1);
+    UkePenBuildReport(&st, MS(7070), &rep);
+    CHECK_EQ(rep.SecondaryBarrel, 0U);
     CHECK_EQ(UkePenBleAccept(&st, 2, &slideUp, 1, MS(7080)), 1);
     CHECK_EQ(UkePenAuxPop(&st, &aux), 1);
     CHECK_EQ(aux.Data[0], 3U);
@@ -1084,11 +1090,24 @@ static void TestP81cKeyboardReports(void)
     CHECK_EQ(aux.Data[0], 3U);
     CHECK_EQ(aux.Data[1], 0xD4U);
 
-    CHECK_EQ(UkePenBleAccept(&st, 2, &squeeze, 1, MS(7200)), 1);
-    (void)UkePenBleDisconnect(&st, MS(7220), &rep);
-    (void)UkePenTick(&st, MS(7800), &rep);
+    /* A missing release and a disconnect both clear the secondary button. */
+    UkePenReset(&st);
+    st.BleModel = UKE_PEN_MODEL_P81C;
+    CHECK_EQ(UkePenBleAccept(&st, 2, &doubleTap, 1, MS(7200)), 1);
+    CHECK(UkePenNextDeadline(&st) == MS(7300));
+    (void)UkePenHandFuse(&st, 1U, 1U, 1000U, 1000U, 0, 0, MS(7299), &rep);
+    CHECK_EQ(rep.SecondaryBarrel, 1U);
+    CHECK_EQ(UkePenTick(&st, MS(7300), &rep), 1);
+    CHECK_EQ(rep.SecondaryBarrel, 0U);
+    CHECK_EQ(UkePenBleAccept(&st, 2, &release, 1, MS(7310)), 1);
+    CHECK_EQ(UkePenBleAccept(&st, 2, &doubleTap, 1, MS(7320)), 1);
+    CHECK_EQ(UkePenBleAccept(&st, 2, &squeeze, 1, MS(7330)), 1);
+    (void)UkePenBleDisconnect(&st, MS(7340), &rep);
+    CHECK_EQ(st.BarrelPressed, 0U);
+    CHECK_EQ(st.SecondaryBarrel, 0U);
+    CHECK_EQ(UkePenBleAccept(&st, 2, &legacyShortcut[0], 1, MS(7350)), 1);
+    CHECK_EQ(UkePenBleAccept(&st, 2, &legacyShortcut[1], 1, MS(7360)), 1);
     CHECK_EQ(st.AuxCount, 0U);
-    CHECK(UkePenNextDeadline(&st) == 0U);
     st.BleModel = UKE_PEN_MODEL_M80P;
     CHECK_EQ(UkePenBleAccept(&st, 2, &squeeze, 1, MS(8000)), 1);
     CheckShortcut(&st, 0x6EU);
@@ -1267,7 +1286,7 @@ int main(int argc, char **argv)
     TestAndroidReport5FifoAndTransitions();
     TestNativeStrokeContinuity();
     TestNativeGesturesAndRadial();
-    TestP81cKeyboardReports();
+    TestP81cSideButtons();
     TestHapticsProtocolAndQueue();
     TestMotionTwistAndBattery();
 

@@ -9,7 +9,7 @@ Signature   = "$WINDOWS NT$"
 Class       = System
 ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
 Provider    = %ProviderName%
-DriverVer   = 12/08/2026,1.0.0.4
+DriverVer   = 12/09/2026,1.0.0.5
 CatalogFile = uke_backlight.cat
 PnpLockdown = 1
 

@@ -22,7 +22,8 @@ if not WDK_ROOT.is_dir():
     raise SystemExit("UKE_WDK_ROOT must point to the extracted WDK toolchain root")
 VERSION = "10.0.26100.0"
 
-OUT = ROOT / "out/1.0.0.21"
+PKG_VERSION = re.search(r"(?im)^DriverVer[ \t]*=[ \t]*[^,\s]+,([\d.]+)", (ROOT / "uke_touch_hid.inf").read_text())[1]
+OUT = ROOT / "out" / PKG_VERSION
 OUT_X64 = OUT / "x64"
 OUT_ARM64 = OUT / "arm64"
 OUT_PKG = OUT / "pkg"

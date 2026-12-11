@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-11T18:30:01",
+  "generated_at": "2026-12-11T18:30:02",
   "woa_root": "redacted-local-workspace",
   "repo_root": "redacted-local-workspace",
   "file_count": 415,
@@ -466,8 +466,8 @@
     },
     {
       "path": "drivers/uke-backlight/src/uke_backlight.c",
-      "size": 42598,
-      "sha256": "0f94c636193af53f88dfe7599e61cd65225125d3715363083743e938a8ad26f8"
+      "size": 43846,
+      "sha256": "dc6ebc5054fa656f2b13580a893a72b27f2cc18ad84983ac34dcdad8ea2c390e"
     },
     {
       "path": "drivers/uke-backlight/tests/uke_backlight_host_test.c",
@@ -477,7 +477,7 @@
     {
       "path": "drivers/uke-backlight/uke_backlight.inf",
       "size": 1494,
-      "sha256": "6f9c411d8bcd1bf77d9999a9bb504aed9ba1b7ae19a913a15e8932e62b7479fc"
+      "sha256": "68c138831019f15f6a39f76209e49ce3f1236cdf0ff8f621d2b8034ed77ef73e"
     },
     {
       "path": "drivers/uke-battery/README.md",
@@ -966,8 +966,8 @@
     },
     {
       "path": "drivers/uke-hall/src/uke_hall.c",
-      "size": 49763,
-      "sha256": "8198c1f74327911986b7da051f16ad57d4e838b192a0f1444e199dd993e74937"
+      "size": 52355,
+      "sha256": "dffa28bc79d8f3ecda5b73db1183594a6c527ba1ec56aa56001b7be825b67c6b"
     },
     {
       "path": "drivers/uke-hall/src/uke_hall_proto.c",
@@ -976,18 +976,18 @@
     },
     {
       "path": "drivers/uke-hall/src/uke_hall_proto.h",
-      "size": 4071,
-      "sha256": "af18c510cce1b58ee3b383e29775db5489a3ec85db62c48e077d8f6af851770a"
+      "size": 4539,
+      "sha256": "8a7d8e54519cc2a25be3bb6079fb4e73d240161b1c5bdc1350daf98347ceb24a"
     },
     {
       "path": "drivers/uke-hall/tests/uke_hall_host_test.c",
-      "size": 9460,
-      "sha256": "f9ab19b8f7c77c57865212b59066f63d585502449702685eb2a1dd41bf89ff76"
+      "size": 10349,
+      "sha256": "fc38e94f89abbe1e89ed93e8d1b99e98277c21f31b14a37d0003a34b73a43df5"
     },
     {
       "path": "drivers/uke-hall/uke_hall.inf",
       "size": 1282,
-      "sha256": "4a3851a64f15856cac2d277b719fc8af93e8f9d4ac224342b12c3ee34867fa7b"
+      "sha256": "e543e61a41e800307521f4ba2e4803121a310069b88665a0c8415324b94135ec"
     },
     {
       "path": "drivers/uke-ir/README.md",
@@ -1001,8 +1001,8 @@
     },
     {
       "path": "drivers/uke-ir/src/uke_ir.c",
-      "size": 17785,
-      "sha256": "91c5118a8f384a7b9205f64812f5e88b3382b3b7e26dd4514e6609267cfda06d"
+      "size": 20238,
+      "sha256": "359045f26d3022aab097990a1509fb7c0ccf9853005edf6410612bf14dd4c137"
     },
     {
       "path": "drivers/uke-ir/src/uke_ir_proto.c",
@@ -1031,13 +1031,13 @@
     },
     {
       "path": "drivers/uke-kbd/build.py",
-      "size": 7482,
-      "sha256": "a72fe194c4b10dd90388bf529544fcd92294d8948fdca707b12a70a69fcab95b"
+      "size": 7496,
+      "sha256": "03d32b7d913ecae789f33414531875522da1317e7f6b7e50e61abaa425b07cc9"
     },
     {
       "path": "drivers/uke-kbd/src/uke_kbd.c",
-      "size": 144304,
-      "sha256": "516bde33f12a76713114a39e25eded9708857ec090e998d5d7ebdbdf64c1ba38"
+      "size": 147044,
+      "sha256": "5911fd1ae31d31c372fe2d67d2819613099f7062124763018079c416c66e5085"
     },
     {
       "path": "drivers/uke-kbd/src/uke_kbd_proto.c",
@@ -1046,28 +1046,28 @@
     },
     {
       "path": "drivers/uke-kbd/src/uke_kbd_proto.h",
-      "size": 14382,
-      "sha256": "6fc7a8503e72d70a7cfd14f9a9799099730070b5c65a589a6c786db1e70cf42d"
+      "size": 14381,
+      "sha256": "aac765a21bcdacc667e65b6009b4da8c28aa9f3db8ce7cca854aa874340f69bd"
     },
     {
       "path": "drivers/uke-kbd/tests/uke_kbd_host_test.c",
-      "size": 48074,
-      "sha256": "cdf9b6121755b2d48925bee32356f1a441591794c6f7462e627f8dae835cc156"
+      "size": 47170,
+      "sha256": "5700532e09f3766e70120617ce88f33473f50f0b2d540a3925299a4a1f6089db"
     },
     {
       "path": "drivers/uke-kbd/uke_kbd.inf",
       "size": 1981,
-      "sha256": "17610cd304f0a8af4ebb5040e28ddb57ee288bfc390ed6abaaf26a423e0486d2"
+      "sha256": "19e76a338e3c42cfd36bc520bd17d6cd54b4bf8d4b78eab77ed0664b5fa72d60"
     },
     {
       "path": "drivers/uke-pen/Install-UkePenPro.ps1",
-      "size": 6238,
-      "sha256": "2463a3a8f64d594b655c741978c7eb37e7f00909af141646e5777fb11581f235"
+      "size": 6073,
+      "sha256": "cb3867b7be05d3ef9d33f27db21523a4ed0060c4977fd8ee91b35a2f11a88ce6"
     },
     {
       "path": "drivers/uke-pen/README.md",
-      "size": 3972,
-      "sha256": "f19a027bb4b20a38e9cb0af2348df43d6b2cb95732e6957ca6d0b61d783e0f64"
+      "size": 4296,
+      "sha256": "79d90f059bee6035a147d7fb63a63e3485d1344885ebd87e7483623d08b22ebe"
     },
     {
       "path": "drivers/uke-pen/autopair/package/AppxManifest.xml",
@@ -1101,8 +1101,8 @@
     },
     {
       "path": "drivers/uke-pen/bridge/UkePenBridge.c",
-      "size": 51588,
-      "sha256": "152a7b7635723100dba31ac53b02d5b2f84a7baa8a95ed8acb51a58edc79b5ae"
+      "size": 51619,
+      "sha256": "9b01153defd11147dc41214cc2be31e269fe54688b96bcd531258ae1056a8c30"
     },
     {
       "path": "drivers/uke-pen/bridge/build_bridge.py",
@@ -1127,12 +1127,12 @@
     {
       "path": "drivers/uke-pen/build.py",
       "size": 14635,
-      "sha256": "20b1eb65260c700b71035cbe7e712b85534fa7207d267e5bbe451b7d1c76d212"
+      "sha256": "0a3ed0dcd8aa585e7e055eae0ca2886bd2093d877e67ef1d4c1f12e5936d0857"
     },
     {
       "path": "drivers/uke-pen/hidfix/uke_pen_hidfix.c",
-      "size": 18049,
-      "sha256": "b09eb3c1b86abf86431698f14a65ee717e509be158f376ad48c660f3c8b3529a"
+      "size": 18083,
+      "sha256": "d48c42d6012973bcfe1910ce6c40c3ab7d68454b1d2859766a0cf7938b8d3e25"
     },
     {
       "path": "drivers/uke-pen/hidfix/uke_pen_hidfix.inf",
@@ -1151,8 +1151,8 @@
     },
     {
       "path": "drivers/uke-pen/pro-radio/UkePenProRadio.cpp",
-      "size": 57757,
-      "sha256": "2cee8da0293eb73302f04cbe83ef252e5feadbfac47be97c250c7f86619c3ee8"
+      "size": 57487,
+      "sha256": "21b367f413b0d5bbd4caa36c721d3412bfc6fcdb46a56b3c3865c3825067d842"
     },
     {
       "path": "drivers/uke-pen/pro-radio/tests/uke_pen_radio_test.cpp",
@@ -1166,13 +1166,13 @@
     },
     {
       "path": "drivers/uke-pen/src/uke_pen.c",
-      "size": 65821,
-      "sha256": "93ec3299b136bfe1c28326574ef778961bca788777f1c1e63e4293cae1949295"
+      "size": 66024,
+      "sha256": "5fd7557dceaea86aacdb356aef908966be52a70468a5bf607464833326b80a6c"
     },
     {
       "path": "drivers/uke-pen/src/uke_pen_abi.h",
-      "size": 4896,
-      "sha256": "f4f921cedb1e1e6dd28d48cbfafc53ef5c20c9c16c8ff4c25a789130a28a269f"
+      "size": 4952,
+      "sha256": "c6aea6e2fa2a20f481bb124692c2bfcd68743de9be9b1776fe02b81076d6424a"
     },
     {
       "path": "drivers/uke-pen/src/uke_pen_hand.c",
@@ -1186,18 +1186,18 @@
     },
     {
       "path": "drivers/uke-pen/src/uke_pen_proto.c",
-      "size": 64540,
-      "sha256": "33dd48bc1ceccd203f607d0bb92a732bc3ecd22227aef5e7ca9a439c8d063734"
+      "size": 64563,
+      "sha256": "61f986f9494938f3041ede1ed19c87af70ff517d1089745ddf529e7c22c2a8e2"
     },
     {
       "path": "drivers/uke-pen/src/uke_pen_proto.h",
-      "size": 18379,
-      "sha256": "1212cdcf7573cbf5e91dccd305b653498701f140ff7c065adabf8c75fd7c32d3"
+      "size": 18385,
+      "sha256": "17fb91b6c15aa85899d882596115aa97f9abc5257ca10e32199a5a6ce3be658f"
     },
     {
       "path": "drivers/uke-pen/tests/uke_pen_hand_test.c",
-      "size": 17308,
-      "sha256": "6c198a8091f1a0e14a3922fc5af58a4ef93b95769fe424b0eceac13d5dadea67"
+      "size": 17695,
+      "sha256": "ac08cb2f6f15d44a25012847eb46be8afaf4c4be697676d5f73361f50ea965b0"
     },
     {
       "path": "drivers/uke-pen/tests/uke_pen_hidfix_test.c",
@@ -1206,13 +1206,13 @@
     },
     {
       "path": "drivers/uke-pen/tests/uke_pen_host_test.c",
-      "size": 48555,
-      "sha256": "06b73da82961ce3b0b24217791744c6e748bc30cf826c07e784ebdb9ea6229e8"
+      "size": 49759,
+      "sha256": "86e8bf163980d7244ceacc9c696ccb3a79f352f0b211ccc99498bc35d92d8a33"
     },
     {
       "path": "drivers/uke-pen/uke_pen.inf",
-      "size": 1890,
-      "sha256": "fa8ec085879af135f4a69ceed0f23f90fc9f4d8bba92544e363cb7a64a774995"
+      "size": 1855,
+      "sha256": "6d6afba9bbaeb8e420f09e5ede0b28a2217063fb32caa5bbb4c11159a3140253"
     },
     {
       "path": "drivers/uke-pmic-rtc/README.md",
@@ -1626,13 +1626,13 @@
     },
     {
       "path": "drivers/uke-touch-hid/build.py",
-      "size": 7830,
-      "sha256": "f28c8b9fd46c194ea4f9bdeb93d60d94cdfede658327c7be0f46ce1cd2bc0ee7"
+      "size": 7953,
+      "sha256": "158548a8c44d4ccd2b2c2fb5aac3465c161787b932542466e2a9ff3cc1a3bba5"
     },
     {
       "path": "drivers/uke-touch-hid/src/uke_touch_hid.c",
-      "size": 107084,
-      "sha256": "a00d29e141617710eda8ed1032ed1b4b97540d36dc4d5e6870fd2a022eed156e"
+      "size": 112411,
+      "sha256": "9b6f98bfd596ebf68bfb480b926b02e8eff7485d3d5cc71df4ad835f8936cabf"
     },
     {
       "path": "drivers/uke-touch-hid/src/uke_touch_pen_abi.h",
@@ -1657,7 +1657,7 @@
     {
       "path": "drivers/uke-touch-hid/uke_touch_hid.inf",
       "size": 1749,
-      "sha256": "33742ed36d4b5431457f32e6dbe48ade8c0e9635ef45fdcaddee8ce16b02344d"
+      "sha256": "ebe475d36075f1b8aed04ef6390b5d0630ab3087aba996e255a9c5b8828fa30a"
     },
     {
       "path": "drivers/uke-tsens/README.md",
