@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-12T17:52:20",
+  "generated_at": "2026-12-12T17:52:21",
   "woa_root": "redacted-local-workspace",
   "repo_root": "redacted-local-workspace",
   "file_count": 415,
@@ -326,8 +326,8 @@
     },
     {
       "path": "drivers/uke-adsp/README.md",
-      "size": 974,
-      "sha256": "1df183b1ad5ec6d47befa9fef86d1a5c3c06bbc391789ff18396807ce3c6e851"
+      "size": 1306,
+      "sha256": "ac5d68c1b78bca23c03f81217bcca69d9d41c02c90409f6a0dc251659d46a631"
     },
     {
       "path": "drivers/uke-adsp/build.py",
@@ -336,8 +336,8 @@
     },
     {
       "path": "drivers/uke-adsp/src/uke_adsp.c",
-      "size": 116567,
-      "sha256": "edd3f79cc8fe9884cb78dc3dc382e37605d479535ea36deabf916a993cc61227"
+      "size": 119449,
+      "sha256": "9e8688380c5ea7cd395de7af9013f2e2f9ee05a9063657e3ac034fbdb03cace6"
     },
     {
       "path": "drivers/uke-adsp/src/uke_adsp_fastrpc.c",

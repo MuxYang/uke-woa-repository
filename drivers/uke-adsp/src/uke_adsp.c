@@ -1328,6 +1328,82 @@ static NTSTATUS UkeAdspDisplayChanged(LPCGUID Guid, PVOID Value, ULONG Length, P
     return STATUS_SUCCESS;
 }
 
+static VOID UkeAdspWriteArbDiag(_In_ ULONG Step, _In_ NTSTATUS St)
+{
+    UkeAdspWriteRegDword(L"AdspArbFailStep", Step);
+    UkeAdspWriteRegDword(L"AdspArbStatus", (ULONG)St);
+}
+
+/*
+ * Same handshake as UkeArbClientConnect(), but records which step failed so a
+ * boot-time STATUS_DEVICE_NOT_READY is diagnosable from telemetry alone.
+ * Step: 0 = connected, 1 = IoGetDeviceInterfaces, 2 = IoGetDeviceObjectPointer,
+ *       3 = IRP_MN_QUERY_INTERFACE, 4 = RegisterClient.
+ */
+static NTSTATUS UkeAdspArbConnectDiag(_Inout_ PUKE_ARB_CLIENT_SESSION Session)
+{
+    PZZWSTR symList = NULL;
+    UNICODE_STRING symName;
+    NTSTATUS status;
+
+    if (Session == NULL) {
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL) {
+        UkeAdspWriteArbDiag(0U, STATUS_INVALID_DEVICE_STATE);
+        return STATUS_INVALID_DEVICE_STATE;
+    }
+
+    RtlZeroMemory(Session, sizeof(*Session));
+
+    status = IoGetDeviceInterfaces(&UKE_KM_DEVINTERFACE_SOC_ARB_GUID, NULL, 0U, &symList);
+    if (!NT_SUCCESS(status) || symList == NULL || symList[0] == L'\0') {
+        if (symList != NULL) {
+            ExFreePool(symList);
+        }
+        UkeAdspWriteArbDiag(1U, status);
+        return STATUS_DEVICE_NOT_READY;
+    }
+
+    RtlInitUnicodeString(&symName, symList);
+    status = IoGetDeviceObjectPointer(&symName, FILE_READ_DATA | FILE_WRITE_DATA,
+                                      &Session->FileObj, &Session->TargetDevObj);
+    ExFreePool(symList);
+    if (!NT_SUCCESS(status)) {
+        RtlZeroMemory(Session, sizeof(*Session));
+        UkeAdspWriteArbDiag(2U, status);
+        return STATUS_DEVICE_NOT_READY;
+    }
+
+    status = UkeArbClientQueryInterface(Session->TargetDevObj, &Session->If);
+    if (!NT_SUCCESS(status) || Session->If.RegisterClient == NULL) {
+        if (NT_SUCCESS(status) && Session->If.InterfaceHeader.InterfaceDereference != NULL) {
+            Session->If.InterfaceHeader.InterfaceDereference(Session->If.InterfaceHeader.Context);
+        }
+        ObDereferenceObject(Session->FileObj);
+        RtlZeroMemory(Session, sizeof(*Session));
+        UkeAdspWriteArbDiag(3U, status);
+        return STATUS_DEVICE_NOT_READY;
+    }
+
+    status = Session->If.RegisterClient(Session->If.InterfaceHeader.Context,
+                                        &GUID_UKE_ARB_CLIENT_ADSP, "uke-adsp",
+                                        UKE_SOC_ARB_INTERFACE_VERSION, &Session->ClientHandle);
+    if (!NT_SUCCESS(status)) {
+        if (Session->If.InterfaceHeader.InterfaceDereference != NULL) {
+            Session->If.InterfaceHeader.InterfaceDereference(Session->If.InterfaceHeader.Context);
+        }
+        ObDereferenceObject(Session->FileObj);
+        RtlZeroMemory(Session, sizeof(*Session));
+        UkeAdspWriteArbDiag(4U, status);
+        return status;
+    }
+
+    Session->Connected = TRUE;
+    UkeAdspWriteArbDiag(0U, STATUS_SUCCESS);
+    return STATUS_SUCCESS;
+}
+
 static KSTART_ROUTINE UkeAdspWorkerThread;
 static VOID UkeAdspWorkerThread(_In_ PVOID StartContext)
 {
@@ -1349,7 +1425,7 @@ static VOID UkeAdspWorkerThread(_In_ PVOID StartContext)
     ULONG lastPollMs = 0U;
 
     while (!ctx->Arb.Connected) {
-        NTSTATUS arbSt = UkeArbClientConnect(&ctx->Arb, &GUID_UKE_ARB_CLIENT_ADSP, "uke-adsp");
+        NTSTATUS arbSt = UkeAdspArbConnectDiag(&ctx->Arb);
         if (NT_SUCCESS(arbSt)) {
             break;
         }
