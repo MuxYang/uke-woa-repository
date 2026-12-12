@@ -139,6 +139,97 @@ static inline int UkeKbdIrqGuardStep(uke_u32 *remaining, int current, int unheal
 #define UKE_KBD_HEALTH_ACTION_REACTIVATE             0x00000004U
 #define UKE_KBD_HEALTH_ACTION_POWER_CYCLE            0x00000008U
 
+/*
+ * Idle / Modern Standby (DRIPS) recovery gate.
+ *
+ * The MCU can silently lose its authenticated state, or stop answering at all,
+ * while the driver still believes the pogo link is connected: no
+ * Disconnected -> Connected transition is observed, so the hot-plug
+ * reactivation path never arms. An idle keyboard must stay untouched (no
+ * probe, no power cycle), therefore the gate only opens on hard evidence that
+ * the link is dead: a dropped Auth bit in PogoRawStatus, or a complete absence
+ * of frames and interrupts.
+ */
+#define UKE_KBD_IDLE_LINK_SILENT_SECONDS 10U
+#define UKE_KBD_IDLE_AUTH_LOST_SECONDS   3U
+
+#define UKE_KBD_IDLE_REC_NONE 0
+#define UKE_KBD_IDLE_REC_ARM  1
+
+/* Successful host authentication supersedes an older unauthenticated status. */
+static inline unsigned UkeKbdStatusAfterAuth(unsigned rawStatus)
+{
+    return rawStatus | 0x04U;
+}
+
+static inline int UkeKbdIdleRecoveryArmed(int connected, int hostInitDone, int authBitLost,
+                                          unsigned silentSeconds, unsigned authLostSeconds)
+{
+    if (!connected || !hostInitDone) {
+        return UKE_KBD_IDLE_REC_NONE;
+    }
+    if (authBitLost && authLostSeconds >= UKE_KBD_IDLE_AUTH_LOST_SECONDS) {
+        return UKE_KBD_IDLE_REC_ARM;
+    }
+    return silentSeconds >= UKE_KBD_IDLE_LINK_SILENT_SECONDS ? UKE_KBD_IDLE_REC_ARM : UKE_KBD_IDLE_REC_NONE;
+}
+
+/*
+ * Recovery step for the gated idle/DRIPS path. It deliberately does NOT use the
+ * UkeKbdHealthTick() state machine: that machine disarms unless VHF input arrived
+ * inside the 30 s arm window, which is exactly the state after an idle pause.
+ */
+#define UKE_KBD_IDLE_ACTION_NONE   0
+#define UKE_KBD_IDLE_ACTION_REAUTH 1
+#define UKE_KBD_IDLE_ACTION_RESET  2
+
+#define UKE_KBD_IDLE_MIN_INTERVAL_SECONDS 15U
+#define UKE_KBD_IDLE_RESET_AFTER_FAILURES 2U
+
+static inline int UkeKbdIdleRecoveryStep(int inFlight, int intervalOk, int failures)
+{
+    if (inFlight || !intervalOk) {
+        return UKE_KBD_IDLE_ACTION_NONE;
+    }
+    return failures >= (int)UKE_KBD_IDLE_RESET_AFTER_FAILURES
+        ? UKE_KBD_IDLE_ACTION_RESET : UKE_KBD_IDLE_ACTION_REAUTH;
+}
+
+/*
+ * Settle the gated idle/DRIPS bookkeeping for one watchdog sample.
+ *
+ * finished != 0: the worker has completed the queued attempt. An unfinished
+ *                 attempt cannot be charged as a failure by the watchdog.
+ * armed != 0: the gate is open, so the previous attempt is resolved before a new
+ *             one starts. A restored Auth bit clears the streak; an attempt that
+ *             never authenticated counts as one failure.
+ * armed == 0: traffic disarmed the gate. Only a real authentication recovery may
+ *             drop the in-flight marker and the failure streak. A partial reply
+ *             (an AUTH_START that never completes step 3) refreshes
+ *             LastLinkActivityTick without authenticating, and clearing there
+ *             would keep the two-failure MCU reset threshold unreachable.
+ *
+ * Returns the updated failure streak and writes the new in-flight marker.
+ */
+static inline int UkeKbdIdleSettle(int armed, int pending, int finished, int authCompleted,
+                                   int failures, int *outPending)
+{
+    if (authCompleted != 0) {
+        *outPending = 0;
+        return 0;
+    }
+    if (pending != 0 && finished == 0) {
+        *outPending = pending;
+        return failures;
+    }
+    if (armed != 0) {
+        *outPending = 0;
+        return pending != 0 ? failures + 1 : failures;
+    }
+    *outPending = pending;
+    return failures;
+}
+
 typedef struct _UKE_KBD_HEALTH_STATE {
     uke_u64 LastInputTick;       /* time of the last observed VHF input (100 ns) */
     uke_u64 LastProbeTick;       /* time the last probe was armed (100 ns) */
@@ -234,6 +325,8 @@ typedef struct _UKE_KBD_VENDOR_INFO {
     uke_u8  HasLedAck;
     uke_u8  LedAckVal;
     uke_u8  HasAuthRequest;
+    uke_u8  HasReauthRequest;   /* 0x38 0x80 0x24 explicit MCU MiAuth re-request */
+    uke_u8  ReauthRequestVal;   /* 0x64 = REAUTH, 0x01 = INIT */
     uke_u8  HasStep5Reply;
     uke_u8  Step5Status;
     uke_u8  HasVendorHeartbeat;
