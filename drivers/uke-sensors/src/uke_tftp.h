@@ -2,6 +2,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -70,6 +71,9 @@ typedef struct _UKE_TFTP_SERVER {
 void UkeTftpInit(UKE_TFTP_SERVER *Srv, uint32_t BasePort, const UKE_TFTP_OPS *Ops);
 void UkeTftpCleanup(UKE_TFTP_SERVER *Srv);
 int  UkeTftpSanitizePath(const char *Path);
+
+/* Return the parent length including the slash for an apps_std /DIR probe. */
+size_t UkeFrpcProbeParentLength(const char *Path);
 void UkeTftpHandlePacket(
     UKE_TFTP_SERVER *Srv,
     uint32_t LocalPort,

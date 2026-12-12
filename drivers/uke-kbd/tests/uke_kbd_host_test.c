@@ -8,6 +8,20 @@ static void TestIdleRecoveryGate(int *passCount, int *failCount)
 {
     int ok;
 
+    unsigned misses = 0U;
+    unsigned i;
+    for (i = 0U; i < 12U; ++i) {
+        assert(UkeKbdElapsedSeconds(100ULL, 100ULL + i * 2500000ULL) < 3U);
+    }
+    assert(UkeKbdElapsedSeconds(100ULL, 30000100ULL) == 3U);
+    assert(UkeKbdElapsedSeconds(0ULL, 90000100ULL) == 0U);
+    assert(UkeKbdElapsedSeconds(101ULL, 100ULL) == 0U);
+    assert(UkeKbdLiveHall(1U, 0U, &misses));
+    for (i = 0U; i < 3U; ++i) assert(UkeKbdLiveHall(99U, 1U, &misses));
+    assert(!UkeKbdLiveHall(99U, 1U, &misses));
+    assert(UkeKbdLiveHall(1U, 0U, &misses) && misses == 0U);
+    assert(!UkeKbdLiveHall(2U, 1U, &misses));
+
     /* Idle keyboard on a live link must never arm recovery. */
     ok = (UkeKbdIdleRecoveryArmed(1, 1, 0, 0U, 0U) == UKE_KBD_IDLE_REC_NONE) &&
          (UkeKbdIdleRecoveryArmed(1, 1, 0, UKE_KBD_IDLE_LINK_SILENT_SECONDS - 1U, 0U) == UKE_KBD_IDLE_REC_NONE);
@@ -137,6 +151,16 @@ static void TestReauthRequestParse(int *passCount, int *failCount)
     ok = (UkeKbdParseI2cFrameNext(frame, sizeof(frame), &off, &rep, &vi) == 0) &&
          (vi.HasReauthRequest == 1U) && (vi.ReauthRequestVal == 0x01U);
     if (ok) { (*passCount)++; } else { (*failCount)++; }
+    frame[9] = 0xFFU;
+    memset(&vi, 0, sizeof(vi));
+    off = UKE_KBD_I2C_FRAME_HDR_LEN;
+    (void)UkeKbdParseI2cFrameNext(frame, sizeof(frame), &off, &rep, &vi);
+    assert(!vi.HasReauthRequest);
+    frame[9] = 0x64U;
+    frame[8] = 0U;
+    off = UKE_KBD_I2C_FRAME_HDR_LEN;
+    (void)UkeKbdParseI2cFrameNext(frame, sizeof(frame), &off, &rep, &vi);
+    assert(!vi.HasReauthRequest);
 }
 
 static void TestInputRelease(void)

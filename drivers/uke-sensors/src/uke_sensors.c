@@ -1301,17 +1301,13 @@ static void *FrpcOpenFile(void *UserCtx, const char *Env, const char *Path, cons
      * exists. Treating it as a regular file makes every probe fail with ENOSUCH,
      * and the ADSP sensor registry then gives up on its persist directory.
      */
-    pathLen = strlen(Path);
-    if (pathLen >= 4U && _stricmp(Path + pathLen - 4U, "/DIR") == 0) {
+    pathLen = UkeFrpcProbeParentLength(Path);
+    if (pathLen != 0U) {
         if (pathLen >= sizeof(probePath)) {
             return NULL;
         }
-        if (pathLen == 4U) {
-            strcpy_s(probePath, sizeof(probePath), "/");
-        } else {
-            memcpy(probePath, Path, pathLen - 4U);
-            probePath[pathLen - 4U] = '\0';
-        }
+        memcpy(probePath, Path, pathLen);
+        probePath[pathLen] = '\0';
         resolvePath = probePath;
         dirProbe = TRUE;
     }
@@ -1327,7 +1323,7 @@ static void *FrpcOpenFile(void *UserCtx, const char *Env, const char *Path, cons
     if (dirProbe) {
         h = CreateFileW(winPath, GENERIC_READ,
                         FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                        NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+                        NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
         if (h == INVALID_HANDLE_VALUE) {
             FrpcLogWinPath(UserCtx, "FOPEN_DIRPROBE_ERR", winPath, (uint32_t)GetLastError());
             return NULL;
@@ -1338,7 +1334,7 @@ static void *FrpcOpenFile(void *UserCtx, const char *Env, const char *Path, cons
             CloseHandle(h);
             return NULL;
         }
-        if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0U) {
+        if ((info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) != FILE_ATTRIBUTE_DIRECTORY) {
             DWORD error = ERROR_DIRECTORY;
             FrpcLogWinPath(UserCtx, "FOPEN_DIRPROBE_ERR", winPath, (uint32_t)error);
             CloseHandle(h);
@@ -1564,6 +1560,9 @@ static void FrpcLogCall(void *UserCtx, const char *Tag, const char *Path, uint32
     char line[384];
     int n;
     DWORD bw = 0;
+    if (!g_DebugFileLogs) {
+        return;
+    }
     UNREFERENCED_PARAMETER(UserCtx);
 
     (void)CreateDirectoryW(L"C:\\ProgramData\\UKE", NULL);

@@ -11,7 +11,7 @@ Class       = Sensor
 ClassGuid   = {5175D334-C371-4806-B3BA-71FD53C9258D}
 Provider    = %ManufacturerName%
 CatalogFile = uke_sensors.cat
-DriverVer   = 12/11/2026,1.0.0.27
+DriverVer   = 12/12/2026,1.0.0.28
 PnpLockdown = 1
 
 [DestinationDirs]

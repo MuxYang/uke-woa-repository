@@ -86,16 +86,20 @@ static inline NTSTATUS UkeArbClientQueryInterface(
     return status;
 }
 
-static inline NTSTATUS UkeArbClientConnect(
+static inline NTSTATUS UkeArbClientConnectEx(
     _Out_ PUKE_ARB_CLIENT_SESSION Session,
     _In_ const GUID *ClientGuid,
-    _In_z_ const char *ClientName
+    _In_z_ const char *ClientName,
+    _Out_opt_ PULONG FailStep,
+    _Out_opt_ PNTSTATUS RawStatus
 )
 {
     PZZWSTR symList = NULL;
     UNICODE_STRING symName;
     NTSTATUS status;
 
+    if (FailStep != NULL) *FailStep = 0U;
+    if (RawStatus != NULL) *RawStatus = STATUS_SUCCESS;
     if (Session == NULL || ClientGuid == NULL || ClientName == NULL) {
         return STATUS_INVALID_PARAMETER;
     }
@@ -110,6 +114,8 @@ static inline NTSTATUS UkeArbClientConnect(
         if (symList != NULL) {
             ExFreePool(symList);
         }
+        if (FailStep != NULL) *FailStep = 1U;
+        if (RawStatus != NULL) *RawStatus = status;
         return STATUS_DEVICE_NOT_READY;
     }
 
@@ -123,6 +129,8 @@ static inline NTSTATUS UkeArbClientConnect(
     ExFreePool(symList);
     if (!NT_SUCCESS(status)) {
         RtlZeroMemory(Session, sizeof(*Session));
+        if (FailStep != NULL) *FailStep = 2U;
+        if (RawStatus != NULL) *RawStatus = status;
         return STATUS_DEVICE_NOT_READY;
     }
 
@@ -133,6 +141,8 @@ static inline NTSTATUS UkeArbClientConnect(
         }
         ObDereferenceObject(Session->FileObj);
         RtlZeroMemory(Session, sizeof(*Session));
+        if (FailStep != NULL) *FailStep = 3U;
+        if (RawStatus != NULL) *RawStatus = status;
         return STATUS_DEVICE_NOT_READY;
     }
 
@@ -149,11 +159,22 @@ static inline NTSTATUS UkeArbClientConnect(
         }
         ObDereferenceObject(Session->FileObj);
         RtlZeroMemory(Session, sizeof(*Session));
+        if (FailStep != NULL) *FailStep = 4U;
+        if (RawStatus != NULL) *RawStatus = status;
         return status;
     }
 
     Session->Connected = TRUE;
     return STATUS_SUCCESS;
+}
+
+static inline NTSTATUS UkeArbClientConnect(
+    _Out_ PUKE_ARB_CLIENT_SESSION Session,
+    _In_ const GUID *ClientGuid,
+    _In_z_ const char *ClientName
+)
+{
+    return UkeArbClientConnectEx(Session, ClientGuid, ClientName, NULL, NULL);
 }
 
 static inline NTSTATUS UkeArbClientConnectWithRetry(

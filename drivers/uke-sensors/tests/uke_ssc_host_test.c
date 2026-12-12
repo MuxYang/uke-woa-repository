@@ -411,6 +411,12 @@ int main(void)
         CHECK(UkeTftpSanitizePath("/readwrite/persist/sensors/registry/file1") == 1, "tftp valid rw path");
         CHECK(UkeTftpSanitizePath("persist/sensors/file_1.dat") == 1, "tftp valid relative path");
         CHECK(UkeTftpSanitizePath("/readonly/etc/sensors/") == 1, "tftp valid dir trailing slash");
+        CHECK(UkeFrpcProbeParentLength("/mnt/vendor/persist/sensors/DIR") ==
+              strlen("/mnt/vendor/persist/sensors/"), "probe preserves mapped root slash");
+        CHECK(UkeFrpcProbeParentLength("/DIR") == 1U, "probe root");
+        CHECK(UkeFrpcProbeParentLength("config/dir") == 7U, "probe relative directory");
+        CHECK(UkeFrpcProbeParentLength("config/directory") == 0U, "no partial match");
+        CHECK(UkeFrpcProbeParentLength("DIR") == 0U, "no separator");
         CHECK(UkeTftpSanitizePath(NULL) == 0, "tftp reject NULL");
         CHECK(UkeTftpSanitizePath("") == 0, "tftp reject empty");
         CHECK(UkeTftpSanitizePath("/") == 0, "tftp reject bare root slash");

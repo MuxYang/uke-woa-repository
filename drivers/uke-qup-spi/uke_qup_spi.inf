@@ -9,7 +9,7 @@ Signature   = "$WINDOWS NT$"
 Class       = System
 ClassGuid   = {4D36E97D-E325-11CE-BFC1-08002BE10318}
 Provider    = %ProviderName%
-DriverVer   = 12/08/2026,1.0.0.10
+DriverVer   = 12/12/2026,1.0.0.11
 CatalogFile = uke_qup_spi.cat
 PnpLockdown = 1
 

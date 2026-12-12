@@ -150,7 +150,8 @@ static void UkeKbdParseVendorSubPacket(
     } else if (p[0] == 0x38U && p[1] == 0x80U && p[2] == 0x28U) {
         /* Unsolicited keyboard keepalive / status pulse (only triggers auth if unauthenticated) */
         ioVendorInfo->HasAuthRequest = 1U;
-    } else if (p[0] == 0x38U && p[1] == 0x80U && p[2] == 0x24U && subLen >= 7U) {
+    } else if (p[0] == 0x38U && p[1] == 0x80U && p[2] == 0x24U && subLen >= 7U &&
+               sub[5] == 1U && (sub[6] == 0x64U || sub[6] == 0x01U)) {
         /* Explicit MCU MiAuth re-request: 0x64 = REAUTH, 0x01 = INIT (always re-authenticate). */
         ioVendorInfo->HasReauthRequest = 1U;
         ioVendorInfo->ReauthRequestVal = sub[6];

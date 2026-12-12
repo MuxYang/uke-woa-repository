@@ -156,6 +156,24 @@ static inline int UkeKbdIrqGuardStep(uke_u32 *remaining, int current, int unheal
 #define UKE_KBD_IDLE_REC_NONE 0
 #define UKE_KBD_IDLE_REC_ARM  1
 
+/* Timer callbacks also service GPIO and diagnostics. Count elapsed time only. */
+static inline uke_u32 UkeKbdElapsedSeconds(uke_u64 since, uke_u64 now)
+{
+    return since != 0U && now > since ? (uke_u32)((now - since) / 10000000ULL) : 0U;
+}
+
+/* The live publisher writes 2 on stop. Tolerate isolated read failures,
+ * then release suppression if the publisher disappears. */
+static inline unsigned UkeKbdLiveHall(unsigned sample, unsigned prior, unsigned *misses)
+{
+    if (sample <= 2U) {
+        *misses = 0U;
+        return sample == 1U;
+    }
+    if (*misses < 4U) ++*misses;
+    return *misses < 4U && prior != 0U;
+}
+
 /* Successful host authentication supersedes an older unauthenticated status. */
 static inline unsigned UkeKbdStatusAfterAuth(unsigned rawStatus)
 {

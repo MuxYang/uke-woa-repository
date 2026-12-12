@@ -15,16 +15,21 @@ Unreleased: Host tests pass (78 assertions, including the idle/DRIPS gate, the r
 
 Requires the Nanosic MCU firmware from the user's own device (and `uke-qtee` + `devauth.mbn` for mutual authentication); firmware is not in this repository.
 
-The gated idle/DRIPS recovery is independent of the `UkeKbdHealthTick()` state machine (which disarms without recent VHF input) and never probes. It arms only when the pogo is still reported connected with host init done, and either the Auth bit in `PogoRawStatus` stays clear for 3 s or no frame and no interrupt arrives for 10 s. It re-authenticates first and escalates to a single bounded MCU reset-pin pulse after two consecutive failed attempts, with a 15 s minimum interval; the one-shot diag timer is re-armed from `UkeKbdScheduleDeadlines()` for the silence threshold, the Auth-bit debounce, an in-flight attempt and an outstanding probe reply, so a silent link keeps being sampled at 1 Hz. The reset pulse is only queued by the DISPATCH_LEVEL diag timer and is executed in the read work item at PASSIVE_LEVEL under the read lock, because it performs synchronous GPIO I/O, registry writes and `KeDelayExecutionThread()`. A partial authentication reply that refreshes link activity without completing step 3 preserves the in-flight attempt and the failure streak, so repeated partial replies still reach the two-failure reset. An idle keyboard is never probed or power-cycled. Explicit `0x24` REAUTH (`0x64`) / INIT (`0x01`) requests from the MCU always re-authenticate, even when the driver still believes it is authenticated.
+The gated idle/DRIPS recovery is independent of the `UkeKbdHealthTick()` state machine (which disarms without recent VHF input) and never probes. It arms only when the pogo is still reported connected with host init done, and either the Auth bit in `PogoRawStatus` stays clear for 3 s or no frame and no interrupt arrives for 10 s. It re-authenticates first and escalates to a single bounded MCU reset-pin pulse after two consecutive failed attempts, with a 15 s minimum interval; the one-shot diag timer is re-armed from `UkeKbdScheduleDeadlines()` for the silence threshold, the Auth-bit debounce, an in-flight attempt and an outstanding probe reply, so a silent link is checked at least once a second. The reset pulse is only queued by the DISPATCH_LEVEL diag timer and is executed in the read work item at PASSIVE_LEVEL under the read lock, because it performs synchronous GPIO I/O, registry writes and `KeDelayExecutionThread()`. A partial authentication reply that refreshes link activity without completing step 3 preserves the in-flight attempt and the failure streak, so repeated partial replies still reach the two-failure reset. An idle keyboard is never probed or power-cycled. Explicit `0x24` REAUTH (`0x64`) / INIT (`0x01`) requests from the MCU always re-authenticate, even when the driver still believes it is authenticated.
 
 ## Tablet posture
 
 When the uke-hall driver publishes an active GPIO 100 state in
-`Services\uke_hall\Parameters\HallTabletMode`, uke-kbd requests Slate mode
+`Services\uke_hall\Parameters\Live\HallTabletMode`, uke-kbd requests Slate mode
 through the existing ACPI UKES0060 indicator and suppresses Pogo input. It
 releases any held inputs on entry. When the signal clears, the driver resumes
 input and uses its existing Pogo connection and keyboard Hall state to select
 the posture. GPIO 99 retains its existing lid behavior.
+
+The live key is volatile and independent of diagnostic logging. Value 2
+invalidates the sample on power exit. Four consecutive missing samples
+release suppression. Authentication loss uses three elapsed seconds of
+interrupt time, independent of the 250 ms posture polling interval.
 
 ## Build
 

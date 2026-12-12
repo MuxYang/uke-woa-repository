@@ -73,6 +73,18 @@ static uint32_t FormatU32(char *dst, uint32_t cap, uint32_t val)
     return n;
 }
 
+size_t UkeFrpcProbeParentLength(const char *Path)
+{
+    size_t n;
+    const char *p;
+    if (Path == NULL) return 0U;
+    n = strlen(Path);
+    if (n < 4U) return 0U;
+    p = Path + n - 4U;
+    return (p[0] == '/' && (p[1] == 'D' || p[1] == 'd') &&
+            (p[2] == 'I' || p[2] == 'i') && (p[3] == 'R' || p[3] == 'r')) ? n - 3U : 0U;
+}
+
 int UkeTftpSanitizePath(const char *Path)
 {
     const char *p = Path;

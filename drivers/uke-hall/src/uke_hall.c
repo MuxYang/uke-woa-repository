@@ -95,6 +95,8 @@ typedef struct _UKE_HALL_CTX {
     uke_u8          EnableNativeLidSwitch;
     uke_u8          SyncSlateModeReg;
     BOOLEAN         InitialSampled;
+    ULONG           LivePublished; /* 0 = none, otherwise last successful value + 1 */
+    ULONG           LiveFailures;
     uke_u8          InitialRaw;
 
     BOOLEAN         HasPendingLidEvent;
@@ -808,6 +810,32 @@ static VOID UkeHallFlushTelemetrySnap(_In_ const UKE_HALL_TELEM_SNAP *Snap)
     ZwClose(paramsKey);
 }
 
+/* Input policy is independent of optional diagnostics. Never reuse a
+ * previous boot's persisted sample. Serialized by SampleInFlight or StopPoll. */
+static VOID UkeHallPublishLive(_In_ PUKE_HALL_CTX Ctx, _In_ ULONG Mode)
+{
+    UNICODE_STRING name = RTL_CONSTANT_STRING(L"Live");
+    UNICODE_STRING value = RTL_CONSTANT_STRING(L"HallTabletMode");
+    HANDLE parent, live;
+    OBJECT_ATTRIBUTES oa;
+    NTSTATUS status;
+
+    if (Ctx->LivePublished == Mode + 1U ||
+        !NT_SUCCESS(UkeHallOpenParametersKey(KEY_CREATE_SUB_KEY, &parent))) {
+        return;
+    }
+    InitializeObjectAttributes(&oa, &name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, parent, NULL);
+    status = ZwCreateKey(&live, KEY_SET_VALUE, &oa, 0, NULL, REG_OPTION_VOLATILE, NULL);
+    ZwClose(parent);
+    if (NT_SUCCESS(status)) {
+        status = ZwSetValueKey(live, &value, 0, REG_DWORD, &Mode, sizeof(Mode));
+        if (NT_SUCCESS(status)) {
+            Ctx->LivePublished = Mode + 1U;
+        }
+        ZwClose(live);
+    }
+}
+
 static VOID UkeHallProcessSample(_In_ PUKE_HALL_CTX Ctx, _In_ BOOLEAN ForceEmit)
 {
     UKE_HALL_STATE nextState;
@@ -864,6 +892,8 @@ static VOID UkeHallProcessSample(_In_ PUKE_HALL_CTX Ctx, _In_ BOOLEAN ForceEmit)
         if (Ctx->StateLock != NULL) {
             WdfWaitLockRelease(Ctx->StateLock);
         }
+        if (Ctx->LiveFailures < 4U) Ctx->LiveFailures++;
+        if (Ctx->LiveFailures >= 4U) UkeHallPublishLive(Ctx, 2U);
         if (doFlush) {
             UkeHallFlushTelemetrySnap(&telem);
         }
@@ -969,6 +999,9 @@ static VOID UkeHallProcessSample(_In_ PUKE_HALL_CTX Ctx, _In_ BOOLEAN ForceEmit)
         WdfWaitLockRelease(Ctx->StateLock);
     }
 
+    Ctx->LiveFailures = 0U;
+    UkeHallPublishLive(Ctx, Ctx->CurrentState.TableValid ? (ULONG)Ctx->CurrentState.TabletMode : 2U);
+
     /* Complete pending IOCTL_GET_SYS_BUTTON_EVENT IRPs outside StateLock. */
     if (deliverLidEvent) {
         UkeHallDeliverLidEvent(Ctx, lidEventMask);
@@ -1020,6 +1053,8 @@ static VOID UkeHallStopPoll(_In_ PUKE_HALL_CTX Ctx)
     if (Ctx->SampleWorkItem != NULL) {
         WdfWorkItemFlush(Ctx->SampleWorkItem);
     }
+    UkeHallPublishLive(Ctx, 2U);
+    Ctx->LivePublished = 0U;
     /* A running worker may have read DeviceReady just before it was cleared. */
     if (Ctx->DebounceTimer != NULL) {
         (void)WdfTimerStop(Ctx->DebounceTimer, TRUE);
