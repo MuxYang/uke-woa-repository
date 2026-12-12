@@ -52,7 +52,7 @@ typedef struct _UKE_AUDIO_HW_CTX {
     KSPIN_LOCK      StateLock;
     KMUTEX          HwMutex;
     KEVENT          WorkerWakeEvent;
-    KEVENT          WorkerStopEvent;
+    volatile LONG   QuiescePending;
     PKTHREAD        WorkerThread;
     volatile LONG   Stopping;
 
@@ -103,6 +103,10 @@ typedef struct _UKE_AUDIO_HW_CTX {
     UINT16                  AmpChipIds[UKE_FS19XX_AMP_COUNT];
     UINT32                  AmpPllLockedMask;
     BOOLEAN                 AmpsPowered;
+    UINT32                  AmpStartedMask;
+    UINT32                  AmpLastReadyMask;
+    UINT32                  AmpLastStartStatus;
+    UINT32                  AmpRecoveryCount;
 
     /* AudioReach DMA buffers (physically contiguous <4GB) */
     UINT8                  *PlayDmaVa;
@@ -121,7 +125,8 @@ typedef struct _UKE_AUDIO_HW_CTX {
     BOOLEAN                 CapGraphOpen;
     BOOLEAN                 GraphCloseFailed;
     BOOLEAN                 MicCodecReady;
-    BOOLEAN                 HighResTimerActive;
+    BOOLEAN                 PlayReleaseFailed;
+    BOOLEAN                 CapReleaseFailed;
     UINT32                  NextGprToken;
     UINT32                  SwrTxHwVer;
     UINT32                  SwrTxLinkSts;
@@ -147,6 +152,8 @@ typedef struct _UKE_AUDIO_HW_CTX {
     /* Telemetry & diagnostic counters */
     UINT32                  HwInitStage;
     UINT32                  LastError;
+    UINT32                  ArbRetryCount;
+    UINT32                  ArbLastRetryStatus;
     UINT32                  LastArOpcode;
     UINT32                  LastArStatus;
     UINT32                  PlayBuffersSent;
@@ -224,7 +231,6 @@ typedef struct _UKE_AUDIO_HW_CTX {
     UINT32                  MicCodecReinitCount;
     KMUTEX                  MicSnapMutex;      /* dedicated snapshot lock, never HwMutex */
     KEVENT                  MicSnapWakeEvent;
-    KEVENT                  MicSnapStopEvent;
     PKTHREAD                MicSnapThread;
     volatile LONG           MicSnapStopping;
     volatile LONG           MicSnapArmed;

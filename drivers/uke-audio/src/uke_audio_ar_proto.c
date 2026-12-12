@@ -499,6 +499,49 @@ int UkeArParseAnswer(const UINT8 *inBuf, UINT32 inLen, UKE_AR_ANSWER *outAns)
     }
 }
 
+int UkeArReplyMatches(UINT32 opcode, const UKE_AR_ANSWER *answer)
+{
+    if (answer == 0) { return 0; }
+    switch (answer->Opcode) {
+    case UKE_AR_OP_BASIC_RESULT:
+        return answer->ResultOpcode == opcode &&
+               (opcode != UKE_AR_OP_MEM_MAP || answer->Status != 0U);
+    case UKE_AR_OP_MEM_MAP_DONE:
+        return opcode == UKE_AR_OP_MEM_MAP && answer->Handle != 0U;
+    case UKE_AR_OP_PRM_REQUEST_DONE:
+        return opcode == UKE_AR_OP_PRM_REQUEST;
+    case UKE_AR_OP_PRM_RELEASE_DONE:
+        return opcode == UKE_AR_OP_PRM_RELEASE;
+    default:
+        return 0;
+    }
+}
+
+/* Undo only acknowledged transitions. Stop the stream before its device,
+ * then close the two subgraphs before unmapping their shared memory. */
+UINT32 UkeAudioGraphCleanupPlan(UKE_AUDIO_GRAPH_STAGE stage, UINT32 device, UINT32 stream,
+                                UKE_AUDIO_GRAPH_CMD plan[UKE_AUDIO_GRAPH_STEPS])
+{
+    UINT32 n = 0U;
+    if (stage >= UkeGraphStreamStarted) {
+        plan[n].Opcode = UKE_AR_OP_GRAPH_STOP;
+        plan[n++].Subgraph = stream;
+    }
+    if (stage >= UkeGraphDeviceStarted) {
+        plan[n].Opcode = UKE_AR_OP_GRAPH_STOP;
+        plan[n++].Subgraph = device;
+    }
+    if (stage >= UkeGraphStreamOpen) {
+        plan[n].Opcode = UKE_AR_OP_GRAPH_CLOSE;
+        plan[n++].Subgraph = stream;
+    }
+    if (stage >= UkeGraphDeviceOpen) {
+        plan[n].Opcode = UKE_AR_OP_GRAPH_CLOSE;
+        plan[n++].Subgraph = device;
+    }
+    return n;
+}
+
 void UkeAudioSubmitSlot(UKE_AUDIO_DMA_PENDING *pending, UINT32 slot, UINT32 token)
 {
     pending->Tokens[slot] = token;

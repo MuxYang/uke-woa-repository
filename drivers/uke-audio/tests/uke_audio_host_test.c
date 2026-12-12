@@ -1058,8 +1058,56 @@ static void CheckCaptureGraphAndVrmFixes(void)
     }
 }
 
+static void CheckGraphTransactions(void)
+{
+    UKE_AR_ANSWER ans = {0};
+    UKE_AUDIO_GRAPH_CMD plan[UKE_AUDIO_GRAPH_STEPS];
+    UINT32 i;
+    ans.Opcode = UKE_AR_OP_BASIC_RESULT;
+    ans.ResultOpcode = UKE_AR_OP_GRAPH_START;
+    CHECK(UkeArReplyMatches(UKE_AR_OP_GRAPH_START, &ans), "START ack");
+    CHECK(!UkeArReplyMatches(UKE_AR_OP_GRAPH_PREPARE, &ans), "wrong opcode cannot start a graph");
+    ans.ResultOpcode = UKE_AR_OP_MEM_MAP;
+    CHECK(!UkeArReplyMatches(UKE_AR_OP_MEM_MAP, &ans), "map cannot succeed without a handle");
+    ans.Status = 1U;
+    CHECK(UkeArReplyMatches(UKE_AR_OP_MEM_MAP, &ans), "map failure retains DSP status");
+    ans.Status = 0U;
+    ans.Opcode = UKE_AR_OP_MEM_MAP_DONE;
+    CHECK(!UkeArReplyMatches(UKE_AR_OP_MEM_MAP, &ans), "zero map handle");
+    ans.Handle = 3U;
+    CHECK(UkeArReplyMatches(UKE_AR_OP_MEM_MAP, &ans), "map response");
+    CHECK(!UkeArReplyMatches(UKE_AR_OP_MEM_UNMAP, &ans), "map is never an unmap ack");
+    ans.Opcode = UKE_AR_OP_WRITE_DONE;
+    CHECK(!UkeArReplyMatches(UKE_AR_OP_GRAPH_CLOSE, &ans), "PCM completion cannot confirm close");
+    ans.Opcode = UKE_AR_OP_PRM_REQUEST_DONE;
+    CHECK(UkeArReplyMatches(UKE_AR_OP_PRM_REQUEST, &ans), "dedicated PRM ack");
+    CHECK(!UkeArReplyMatches(UKE_AR_OP_PRM_RELEASE, &ans), "wrong PRM ack");
+
+    for (i = 0U; i <= UkeGraphStreamStarted; ++i) {
+        UINT32 n = UkeAudioGraphCleanupPlan((UKE_AUDIO_GRAPH_STAGE)i, 21U, 22U, plan);
+        CHECK(n == i, "partial graph undo count");
+        if (n >= 1U) {
+            CHECK(plan[n-1U].Opcode == UKE_AR_OP_GRAPH_CLOSE && plan[n-1U].Subgraph == 21U,
+                  "device closed last");
+        }
+        if (n >= 2U) {
+            CHECK(plan[n-2U].Opcode == UKE_AR_OP_GRAPH_CLOSE && plan[n-2U].Subgraph == 22U,
+                  "stream closed before device");
+        }
+        if (n >= 3U) {
+            CHECK(plan[n-3U].Opcode == UKE_AR_OP_GRAPH_STOP && plan[n-3U].Subgraph == 21U,
+                  "stop only a started device");
+        }
+        if (n == 4U) {
+            CHECK(plan[0].Opcode == UKE_AR_OP_GRAPH_STOP && plan[0].Subgraph == 22U,
+                  "stop running stream first");
+        }
+    }
+}
+
 int main(void)
 {
+    CheckGraphTransactions();
     FILE *f = fopen("../../firmware/fs19xx.fsm", "rb");
     UINT8 *fw = NULL;
     long sz = 0;

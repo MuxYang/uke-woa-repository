@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-11T23:37:36",
+  "generated_at": "2026-12-12T15:55:01",
   "woa_root": "redacted-local-workspace",
   "repo_root": "redacted-local-workspace",
   "file_count": 415,
@@ -336,8 +336,8 @@
     },
     {
       "path": "drivers/uke-adsp/src/uke_adsp.c",
-      "size": 116482,
-      "sha256": "0bf8605e3838c123bddc4f566b60885118e98cbf9da5a957473c029387ee8b6f"
+      "size": 116567,
+      "sha256": "edd3f79cc8fe9884cb78dc3dc382e37605d479535ea36deabf916a993cc61227"
     },
     {
       "path": "drivers/uke-adsp/src/uke_adsp_fastrpc.c",
@@ -387,7 +387,7 @@
     {
       "path": "drivers/uke-adsp/uke_adsp.inf",
       "size": 1326,
-      "sha256": "2c4fa5bc5d408ecaac609668313bcc9b876d4fe5aaaa612eb145ebb4bc2485c0"
+      "sha256": "458d6201665db3d1b941795348efb6a5bd259313a13f995a19c284bc418097ed"
     },
     {
       "path": "drivers/uke-audio/README.md",
@@ -397,12 +397,12 @@
     {
       "path": "drivers/uke-audio/build.py",
       "size": 7813,
-      "sha256": "56c3a29752175d64008d67027aa7efbebc592d548d43fc03d645bdacb53abd7d"
+      "sha256": "1e3da1bb30ca5fd58532db8027a604c8fc075f893c64c33d7eb0bbdd1c472d37"
     },
     {
       "path": "drivers/uke-audio/src/uke_audio_ar_proto.c",
-      "size": 19345,
-      "sha256": "bddd305c1e8e17aec2de7b31f142f38e482746c683daa08d14898a96d53ae39d"
+      "size": 20822,
+      "sha256": "b789fde7f1e5b8914e0ff46ab9a58eb3fe5e255a2014c7dd56a6c41cbdcc713c"
     },
     {
       "path": "drivers/uke-audio/src/uke_audio_fs19xx_proto.c",
@@ -411,13 +411,13 @@
     },
     {
       "path": "drivers/uke-audio/src/uke_audio_hw.c",
-      "size": 163466,
-      "sha256": "1ecee69034605e1639223090f4acbd9197febc6367dccc6918523a117104e580"
+      "size": 170837,
+      "sha256": "96271cef710b33c3ed9908e9473ec537f4f8685a5072624925b2167040c01855"
     },
     {
       "path": "drivers/uke-audio/src/uke_audio_hw.h",
-      "size": 14789,
-      "sha256": "8f0d4138e78fbe03b668b9e193da7c1cfbf9179d20c3ba5fa16dd79dc8fa8de6"
+      "size": 15062,
+      "sha256": "8d8306cf8be92a9ac5071a2451ae34629f21022ce9ad631b9d3991739165dc7d"
     },
     {
       "path": "drivers/uke-audio/src/uke_audio_mic_proto.c",
@@ -431,18 +431,18 @@
     },
     {
       "path": "drivers/uke-audio/src/uke_audio_proto.h",
-      "size": 28868,
-      "sha256": "edc1a66bc154c98a28c817f86b60fd1f97ef7001669c75e0211319dba82c044c"
+      "size": 29592,
+      "sha256": "e27164dd9c0c9d0093f79c15c4fd92cd0245482587ff869f7c15a27f08e7d8b2"
     },
     {
       "path": "drivers/uke-audio/tests/uke_audio_host_test.c",
-      "size": 66173,
-      "sha256": "21c6fae8033f0bdc241dd8a6efd5b8dd5d0bffac11db005d8d1757aeadca0d93"
+      "size": 68383,
+      "sha256": "b89d563da95967f9d8f1691a1bcbc9664b29512be250ab434a0a90b49305a305"
     },
     {
       "path": "drivers/uke-audio/uke_audio.inf",
       "size": 3103,
-      "sha256": "77edbee53aee58cf76d3b155ef1eb8a50f21dc5af7e5747010738987150f3dc9"
+      "sha256": "44047416496d930334f8acccc46209b79420f66fcb9b101f5a661a769969dc47"
     },
     {
       "path": "drivers/uke-backlight/README.md",
@@ -1791,13 +1791,13 @@
     },
     {
       "path": "drivers/uke-wpss/build.py",
-      "size": 30422,
-      "sha256": "de2b63ffee2dfc5aa822a1e6ece0d3a12fef0e453cdb5486729c51410328cf3d"
+      "size": 31607,
+      "sha256": "740508e55384531e105452b9c68f393f84096bef8f4afb53dd88132fb107ad62"
     },
     {
       "path": "drivers/uke-wpss/inf/uke_wpss.inf",
       "size": 2117,
-      "sha256": "7b5989fb25c05f900b00a674a1169518a04dcabe8ed92a46e022e7fc274196c9"
+      "sha256": "6fd50b9771ca67647dfc4ed2948005f4f6412b8dea4ea216e2f1fd6cbfb5755b"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss.c",
@@ -1926,8 +1926,8 @@
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_wificx.cpp",
-      "size": 194218,
-      "sha256": "7cc4aa9527a55a2b9dddf1f427c0195d2aaa257a2a4dc0f6b8f4ee0bde74f0bf"
+      "size": 193924,
+      "sha256": "9ca05cbea094580c2c0b96dcf458678536d3c56e97bae1aab83ea8c375e111f0"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_wmi.c",

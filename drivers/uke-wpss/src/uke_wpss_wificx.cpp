@@ -9,7 +9,7 @@
 
 #pragma warning(push)
 #pragma warning(disable: 4201 4214 4324 4100 4127 4200 4505 4996)
-#include <ntddk.h>
+#include <ntifs.h>
 #include <wdf.h>
 #include <netadaptercx.h>
 #include <wificx.h>
@@ -183,7 +183,8 @@ typedef struct _UKE_WIFI_DEV_CTX {
     UKE_WIFI_SAE_INBOX *SaeInbox;
 
     /* Background DP/WMI poll thread (active between WDI_TASK_OPEN and WDI_TASK_CLOSE/Release) */
-    PKTHREAD            PollThreadObj;
+    KMUTEX              PollLifecycleLock; /* start/publication vs. stop claim only */
+    HANDLE              PollThreadHandle;  /* OBJ_KERNEL_HANDLE, closed after join */
     PDEVICE_OBJECT      PollDeviceObj;   /* ObReferenceObject(WdmDeviceObject) held while the thread runs */
     KEVENT              PollStopEvent;
     KEVENT              PollWakeEvent;
@@ -194,8 +195,8 @@ typedef struct _UKE_WIFI_DEV_CTX {
     volatile LONG       PollLeaked;      /* stop could not prove exit: refs intentionally leaked */
     /* Stop-call state machine: a second stop caller must never claim success
      * while the first caller is still waiting on the KTHREAD reference. */
-    volatile LONG       PollEverStarted; /* a thread object was successfully referenced */
-    volatile LONG       PollStopCompleted; /* that thread was proven stopped and dereferenced */
+    volatile LONG       PollEverStarted; /* a poll thread was successfully created */
+    volatile LONG       PollStopCompleted; /* that thread exited and its handle was closed */
     volatile LONG       ControlOpBusy;
     volatile LONG       ShutdownQuiesce; /* F2B IOCTL/release gate: no BootStack while set */
     volatile LONG       Releasing;       /* ReleaseHardware started; never cleared until a new Prepare */
@@ -1243,6 +1244,8 @@ static VOID UkeWifiPollThreadMain(_In_ PVOID StartContext)
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
 
+/* Called at PASSIVE_LEVEL with PollLifecycleLock held. The poll worker never
+ * takes this mutex. Stop cannot observe a partially published thread. */
 static VOID UkeWifiStartPollThread(_In_ PUKE_WIFI_DEV_CTX DevCtx)
 {
     HANDLE threadHandle = NULL;
@@ -1287,7 +1290,7 @@ static VOID UkeWifiStartPollThread(_In_ PUKE_WIFI_DEV_CTX DevCtx)
      * protect WDF contexts/locks: WDF destroys those at removal regardless.
      * The real defence is fail-safe ReleaseHardware (fail + free nothing when
      * the stop wait cannot prove the thread exited). A normal stop dereferences
-     * both objects; a timed-out stop deliberately leaks them.
+     * the device and closes the handle. A timed-out stop retains both.
      */
     wdmDevice = WdfDeviceWdmGetDeviceObject(DevCtx->Device);
     if (wdmDevice == NULL) {
@@ -1323,7 +1326,7 @@ static VOID UkeWifiStartPollThread(_In_ PUKE_WIFI_DEV_CTX DevCtx)
 
     status = PsCreateSystemThread(
         &threadHandle,
-        THREAD_ALL_ACCESS,
+        SYNCHRONIZE,
         &oa,
         NULL,
         NULL,
@@ -1338,90 +1341,66 @@ static VOID UkeWifiStartPollThread(_In_ PUKE_WIFI_DEV_CTX DevCtx)
         return;
     }
 
-    status = ObReferenceObjectByHandle(
-        threadHandle,
-        THREAD_ALL_ACCESS,
-        *PsThreadType,
-        KernelMode,
-        (PVOID *)&DevCtx->PollThreadObj,
-        NULL
-    );
-    ZwClose(threadHandle);
-    if (!NT_SUCCESS(status)) {
-        /* The thread already owns startCtx; it will exit on PollRunning==0.
-         * We cannot wait for it (no object reference), so treat the thread as
-         * unclaimable: keep the device reference and latch PollLeaked. The
-         * leak is not a safety proof (WDF still destroys its contexts); it
-         * makes release/cleanup refuse to free driver memory for this device. */
-        DevCtx->PollThreadObj = NULL;
-        InterlockedExchange(&DevCtx->PollRunning, 0L);
-        InterlockedExchange(&DevCtx->PollEverStarted, 1L);
-        InterlockedExchange(&DevCtx->PollStopCompleted, 0L);
-        InterlockedExchange(&DevCtx->PollLeaked, 1L);
-        KeSetEvent(&DevCtx->PollStopEvent, IO_NO_INCREMENT, FALSE);
-        return;
-    }
-
-    /* A live, claimable thread exists: a stop now has real work to do and
-     * must not report "completed" until the KTHREAD wait succeeds. */
+    /* Keep the kernel handle returned by PsCreateSystemThread. Converting it
+     * to an object reference introduced a second failure after creation. */
+    DevCtx->PollThreadHandle = threadHandle;
     InterlockedExchange(&DevCtx->PollEverStarted, 1L);
     InterlockedExchange(&DevCtx->PollStopCompleted, 0L);
 }
 
+static BOOLEAN UkeWifiEnsurePollThread(_In_ PUKE_WIFI_DEV_CTX DevCtx)
+{
+    (VOID)KeWaitForSingleObject(&DevCtx->PollLifecycleLock, Executive, KernelMode, FALSE, NULL);
+    UkeWifiStartPollThread(DevCtx);
+    BOOLEAN running = DevCtx->PollThreadHandle != NULL &&
+        InterlockedCompareExchange(&DevCtx->PollRunning, 0L, 0L) != 0L &&
+        InterlockedCompareExchange(&DevCtx->Removing, 0L, 0L) == 0L &&
+        !UkeWpssWifiIsShutdownInProgress(DevCtx->Device);
+    KeReleaseMutex(&DevCtx->PollLifecycleLock, FALSE);
+    return running;
+}
+
 static NTSTATUS UkeWifiStopPollThread(_In_ PUKE_WIFI_DEV_CTX DevCtx)
 {
-    PKTHREAD threadObj;
+    HANDLE threadHandle;
     PDEVICE_OBJECT deviceObj;
     LARGE_INTEGER timeout;
     NTSTATUS waitStatus;
 
+    (VOID)KeWaitForSingleObject(&DevCtx->PollLifecycleLock, Executive, KernelMode, FALSE, NULL);
     InterlockedExchange(&DevCtx->Removing, 1L);
     InterlockedExchange(&DevCtx->PollRunning, 0L);
     KeSetEvent(&DevCtx->PollStopEvent, IO_NO_INCREMENT, FALSE);
 
-    /* Claim the thread reference exactly once; a concurrent close/release can
-     * never observe a stale pointer and double-dereference it. */
-    threadObj = (PKTHREAD)InterlockedExchangePointer((PVOID volatile *)&DevCtx->PollThreadObj, NULL);
-    if (threadObj == NULL) {
-        /* A previous stop already claimed the reference. Only report success
-         * when that stop provably completed (or no thread ever existed).
-         * While the owning caller is still inside its 25 s wait, this caller
-         * must fail conservatively: the thread is NOT proven dead. */
-        if (InterlockedCompareExchange(&DevCtx->PollLeaked, 0L, 0L) != 0L) {
-            return STATUS_DEVICE_BUSY;
-        }
-        if (InterlockedCompareExchange(&DevCtx->PollStopCompleted, 0L, 0L) != 0L) {
-            return STATUS_SUCCESS;
-        }
-        if (InterlockedCompareExchange(&DevCtx->PollEverStarted, 0L, 0L) != 0L) {
-            /* Stop in progress (or its outcome unknown): cannot prove exit. */
-            return STATUS_DEVICE_BUSY;
-        }
-        return STATUS_SUCCESS;
+    /* Claim the published handle once. Do not hold the lifecycle mutex
+     * across the bounded join, or allow a second stop to free live state. */
+    threadHandle = DevCtx->PollThreadHandle;
+    DevCtx->PollThreadHandle = NULL;
+    if (threadHandle == NULL) {
+        BOOLEAN stopped =
+            InterlockedCompareExchange(&DevCtx->PollLeaked, 0L, 0L) == 0L &&
+            (InterlockedCompareExchange(&DevCtx->PollStopCompleted, 0L, 0L) != 0L ||
+             InterlockedCompareExchange(&DevCtx->PollEverStarted, 0L, 0L) == 0L);
+        KeReleaseMutex(&DevCtx->PollLifecycleLock, FALSE);
+        return stopped ? STATUS_SUCCESS : STATUS_DEVICE_BUSY;
     }
+    KeReleaseMutex(&DevCtx->PollLifecycleLock, FALSE);
 
     /* 25 s = the 20 s ctx->Lock bound one poll iteration can wait on + the 2 s
      * iteration budget + margin. The stop event is also checked between work
      * items inside UkeWpssWifiPollOnce, so a healthy thread exits promptly. */
     timeout.QuadPart = -((LONGLONG)UKE_WPSS_POLL_STOP_TIMEOUT_MS * 10000LL);
-    waitStatus = KeWaitForSingleObject(threadObj, Executive, KernelMode, FALSE, &timeout);
+    waitStatus = ZwWaitForSingleObject(threadHandle, FALSE, &timeout);
     if (waitStatus != STATUS_SUCCESS) {
-        /* KeWaitForSingleObject returns STATUS_TIMEOUT (0x102) when the wait
-         * expires. STATUS_TIMEOUT is success-severity, so NT_SUCCESS() is TRUE
-         * for it; only STATUS_SUCCESS means the thread actually signaled.
-         * On timeout do NOT ObDereferenceObject: the thread may still be
-         * running and freeing its object would turn a hang into a
-         * use-after-free. Keep both the KTHREAD reference and the WDM device
-         * object reference leaked (PollDeviceObj stays set) and latch
-         * PollLeaked. ReleaseHardware and cleanup then free nothing this
-         * thread could touch. */
+        /* STATUS_TIMEOUT has success severity. Keep the handle and device
+         * reference if termination could not be proved. */
         InterlockedExchange(&DevCtx->PollLeaked, 1L);
         UkeWpssWifiWriteDiag(L"WifiStopPollTo", 1U);
         UkeWpssWifiWriteDiag(L"WifiStopPollStatus", (ULONG)waitStatus);
         UkeWpssWifiWriteDiag(L"DiagStep", UKE_WPSS_DIAG_STEP_STOP_POLL_TIMEOUT);
         return STATUS_DEVICE_BUSY;
     }
-    ObDereferenceObject(threadObj);
+    ZwClose(threadHandle);
 
     /* The thread has provably exited: release the device reference held for it
      * and publish the completed stop so a concurrent/later caller may rely on
@@ -1454,11 +1433,6 @@ static BOOLEAN UkeWifiEnsureStackBooted(_In_ PUKE_WIFI_DEV_CTX DevCtx)
         return FALSE;
     }
 
-    if (UkeWpssWifiIsStackReady(DevCtx->Device)) {
-        DevCtx->StackOpened = TRUE;
-        return TRUE;
-    }
-
     /*
      * This boot may follow a clean WDI close, which left Removing=1 to fence
      * the old (now proven-dead) poll thread. Clear it only when no stop is in
@@ -1466,10 +1440,22 @@ static BOOLEAN UkeWifiEnsureStackBooted(_In_ PUKE_WIFI_DEV_CTX DevCtx)
      * again and the post-BootStack check below fails the boot. Clearing it is
      * what lets a normal close -> open sequence boot again.
      */
-    if (InterlockedCompareExchange(&DevCtx->PollLeaked, 0L, 0L) == 0L &&
+    (VOID)KeWaitForSingleObject(&DevCtx->PollLifecycleLock, Executive, KernelMode, FALSE, NULL);
+    if (InterlockedCompareExchange(&DevCtx->Releasing, 0L, 0L) == 0L &&
+        InterlockedCompareExchange(&DevCtx->ShutdownQuiesce, 0L, 0L) == 0L &&
+        InterlockedCompareExchange(&DevCtx->PollLeaked, 0L, 0L) == 0L &&
         (InterlockedCompareExchange(&DevCtx->PollStopCompleted, 0L, 0L) != 0L ||
          InterlockedCompareExchange(&DevCtx->PollEverStarted, 0L, 0L) == 0L)) {
         InterlockedExchange(&DevCtx->Removing, 0L);
+    }
+    KeReleaseMutex(&DevCtx->PollLifecycleLock, FALSE);
+    if (InterlockedCompareExchange(&DevCtx->Removing, 0L, 0L) != 0L) {
+        DevCtx->StackOpened = FALSE;
+        return FALSE;
+    }
+    if (UkeWpssWifiIsStackReady(DevCtx->Device)) {
+        DevCtx->StackOpened = UkeWifiEnsurePollThread(DevCtx);
+        return DevCtx->StackOpened;
     }
 
     InterlockedExchange(&DevCtx->ControlOpBusy, 1L);
@@ -1512,7 +1498,10 @@ static BOOLEAN UkeWifiEnsureStackBooted(_In_ PUKE_WIFI_DEV_CTX DevCtx)
             NET_ADAPTER_LINK_LAYER_ADDRESS_INIT(&macAddr, 6U, DevCtx->PermanentMac);
             NetAdapterSetCurrentLinkLayerAddress(DevCtx->StaAdapter, &macAddr);
         }
-        UkeWifiStartPollThread(DevCtx);
+        if (!UkeWifiEnsurePollThread(DevCtx)) {
+            DevCtx->StackOpened = FALSE;
+            return FALSE;
+        }
         UkeWifiIndicateRadioStatus(DevCtx);
         UkeWifiDumpDiag(DevCtx, "BOOT_OK", macLo, macHi);
         return TRUE;
@@ -4556,6 +4545,7 @@ extern "C" NTSTATUS UkeWifiOnDeviceCreated(_In_ WDFDEVICE Device)
     KeInitializeSpinLock(&devCtx->StateLock);
     KeInitializeSpinLock(&devCtx->BssLock);
     KeInitializeSpinLock(&devCtx->RxRingLock);
+    KeInitializeMutex(&devCtx->PollLifecycleLock, 0);
     KeInitializeEvent(&devCtx->PollStopEvent, NotificationEvent, FALSE);
     KeInitializeEvent(&devCtx->PollWakeEvent, SynchronizationEvent, FALSE);
     /* Signaled while no command work item is running (bounded F2B flush). */

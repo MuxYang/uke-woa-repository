@@ -531,6 +531,27 @@ typedef struct _UKE_AR_ANSWER {
     UINT32 TimestampLow;
 } UKE_AR_ANSWER;
 
+/* Match command responses separately from asynchronous READ/WRITE completions.
+ * Callers still check DSP Status. A successful map requires a nonzero handle. */
+int UkeArReplyMatches(UINT32 opcode, const UKE_AR_ANSWER *answer);
+
+typedef enum _UKE_AUDIO_GRAPH_STAGE {
+    UkeGraphClosed,
+    UkeGraphDeviceOpen,
+    UkeGraphStreamOpen,
+    UkeGraphDeviceStarted,
+    UkeGraphStreamStarted
+} UKE_AUDIO_GRAPH_STAGE;
+
+typedef struct _UKE_AUDIO_GRAPH_CMD {
+    UINT32 Opcode;
+    UINT32 Subgraph;
+} UKE_AUDIO_GRAPH_CMD;
+
+#define UKE_AUDIO_GRAPH_STEPS 4U
+UINT32 UkeAudioGraphCleanupPlan(UKE_AUDIO_GRAPH_STAGE stage, UINT32 device, UINT32 stream,
+                                UKE_AUDIO_GRAPH_CMD plan[UKE_AUDIO_GRAPH_STEPS]);
+
 #define UKE_AUDIO_DMA_RING_CHUNKS 8U
 typedef struct _UKE_AUDIO_DMA_PENDING {
     UINT32 Mask;

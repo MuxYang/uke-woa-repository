@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma warning(push)
 #pragma warning(disable: 4324)
-#include <ntddk.h>
+#include <ntifs.h>
 #include <wdf.h>
 #include <wdmsec.h>
 #pragma warning(pop)
@@ -431,7 +431,7 @@ static BOOLEAN UkeAdspLatchFatalLocked(_Inout_ PUKE_ADSP_CTX Ctx, _In_ UINT32 Sl
 {
     KIRQL irql;
     UINT32 i;
-    char reasonBuf[sizeof(Ctx->CrashReason)];
+    char reasonBuf[sizeof(Ctx->CrashReason)] = { 0 };
 
     if (Ctx->Glink.Fatal != 0U || (SlaveVal & UKE_ADSP_SMP2P_BIT_FATAL) == 0U) {
         return FALSE;
@@ -443,7 +443,6 @@ static BOOLEAN UkeAdspLatchFatalLocked(_Inout_ PUKE_ADSP_CTX Ctx, _In_ UINT32 Sl
      * (SMP2P READY still set). Preserve GLINK channels so Audio and Battery
      * are not taken down by a Sensor user-PD fault.
      */
-    reasonBuf[0] = '\0';
     (void)UkeAdspReadCrashReason(Ctx->SmemBase, UKE_ADSP_SMEM_SPAN, reasonBuf, sizeof(reasonBuf));
     if (UkeAdspIsNonFatalUserPdCrash(SlaveVal, reasonBuf) != 0U) {
         Ctx->SlaveKernelVal = SlaveVal;
@@ -2663,14 +2662,15 @@ static NTSTATUS EvtDeviceD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_ST
         return st;
     }
     st = ObReferenceObjectByHandle(hThread, SYNCHRONIZE, *PsThreadType, KernelMode, (PVOID *)&ctx->WorkerThread, NULL);
-    ZwClose(hThread);
     if (!NT_SUCCESS(st)) {
         ctx->WorkerThread = NULL;
         InterlockedExchange(&ctx->Stopping, 1);
         KeSetEvent(&ctx->StopEvent, IO_NO_INCREMENT, FALSE);
-        return st;
+        /* Failed D0Entry can immediately release the mapped hardware. */
+        (void)ZwWaitForSingleObject(hThread, FALSE, NULL);
     }
-    return STATUS_SUCCESS;
+    ZwClose(hThread);
+    return st;
 }
 
 static NTSTATUS EvtDeviceD0Exit(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_STATE TargetState)

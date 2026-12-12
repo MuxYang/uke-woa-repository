@@ -439,6 +439,23 @@ def check_release_failsafe_semantics() -> None:
     if start.find("UkeWpssWifiIsShutdownInProgress") > start.find("PsCreateSystemThread"):
         raise RuntimeError("UkeWifiStartPollThread checks shutdown only after creating the thread")
 
+    ensure = extract_c_function(cx, r"static\s+BOOLEAN\s+UkeWifiEnsurePollThread\s*\(")
+    if not (0 <= ensure.find("KeWaitForSingleObject(&DevCtx->PollLifecycleLock")
+            < ensure.find("UkeWifiStartPollThread(")
+            < ensure.find("KeReleaseMutex(&DevCtx->PollLifecycleLock")):
+        raise RuntimeError("poll thread publication must be serialized with stop")
+    if not (0 <= start.find("PsCreateSystemThread(")
+            < start.find("DevCtx->PollThreadHandle = threadHandle")
+            < start.find("InterlockedExchange(&DevCtx->PollStopCompleted, 0L)")):
+        raise RuntimeError("poll start must publish the kernel handle before reporting a live worker")
+    if not (0 <= stop.find("KeWaitForSingleObject(&DevCtx->PollLifecycleLock")
+            < stop.find("DevCtx->PollThreadHandle = NULL")
+            < stop.rfind("KeReleaseMutex(&DevCtx->PollLifecycleLock")
+            < stop.find("ZwWaitForSingleObject(threadHandle")
+            < stop.find("ZwClose(threadHandle)")
+            < stop.find("InterlockedExchange(&DevCtx->PollStopCompleted, 1L)")):
+        raise RuntimeError("poll stop must atomically claim the handle and join outside the mutex")
+
     boot = extract_c_function(cx, r"static\s+BOOLEAN\s+UkeWifiEnsureStackBooted\s*\(")
     i_boot_call = boot.find("UkeWpssWifiBootStack")
     i_recheck = boot.find("UkeWpssWifiIsShutdownInProgress")
