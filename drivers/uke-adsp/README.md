@@ -11,6 +11,11 @@ Host tests pass; PnP status 0 (1.0.0.14); GLINK, QRTR, and concurrent FastRPC li
 
 ## Telemetry
 
+Version 1.0.0.24 (OFFLINE) adds `AdspArbResult` for the effective connection
+result. An empty interface list or a missing registration callback can yield
+a successful OS status while the client receives `STATUS_DEVICE_NOT_READY`.
+Check the result together with the raw status and step.
+
 `AdspArbFailStep` / `AdspArbStatus` record which `uke-soc-arb` handshake step failed and its NTSTATUS, so a boot-time `STATUS_DEVICE_NOT_READY` is diagnosable without a debugger: `0` = connected, `1` = `IoGetDeviceInterfaces`, `2` = `IoGetDeviceObjectPointer`, `3` = `IRP_MN_QUERY_INTERFACE`, `4` = `RegisterClient`.
 
 ## Limits

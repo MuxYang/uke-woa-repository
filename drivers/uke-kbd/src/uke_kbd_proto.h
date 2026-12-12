@@ -156,6 +156,13 @@ static inline int UkeKbdIrqGuardStep(uke_u32 *remaining, int current, int unheal
 #define UKE_KBD_IDLE_REC_NONE 0
 #define UKE_KBD_IDLE_REC_ARM  1
 
+/* A 250 ms Hall poll must not consume the one-second ACPI retry budget.
+ * A new desired posture, a new interface or D0 entry resets attempts to zero. */
+static inline int UkeKbdSlateAttemptDue(unsigned attempts, uke_u64 due, uke_u64 now)
+{
+    return attempts == 0U || due == 0U || now >= due;
+}
+
 /* Timer callbacks also service GPIO and diagnostics. Count elapsed time only. */
 static inline uke_u32 UkeKbdElapsedSeconds(uke_u64 since, uke_u64 now)
 {

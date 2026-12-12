@@ -2462,9 +2462,7 @@ static VOID UkeKbdUpdateSlateDesired(_In_ PUKE_KBD_CTX Ctx, _In_ BOOLEAN Force, 
     LONG desired = (Ctx->TabletHallActive != 0) ? 0L : (LONG)UkeKbdComputeLaptopMode(pogo, hall);
     LONG prevDesired = InterlockedExchange(&Ctx->SlateDesired, desired);
 
-    if (Force ||
-        prevDesired != desired ||
-        InterlockedCompareExchange(&Ctx->SlateSynced, -1L, -1L) != desired) {
+    if (Force || prevDesired != desired) {
         InterlockedExchange(&Ctx->SlateSyncRetryCount, 0L);
         if (Enqueue && InterlockedCompareExchange(&Ctx->DeviceReady, 0, 0) != 0 &&
             Ctx->SlateWorkItem != NULL) {
@@ -2549,7 +2547,17 @@ static VOID EvtSlateWorkItem(_In_ WDFWORKITEM WorkItem)
     desired = InterlockedCompareExchange(&ctx->SlateDesired, -1L, -1L);
     if (desired < 0L || ctx->SlateSynced == desired ||
         ctx->SlateSyncRetryCount >= UKE_KBD_SLATE_SYNC_RETRY_MAX) {
-        goto Done;
+        goto ExitWorker;
+    }
+    {
+        KIRQL irql;
+        ULONGLONG due;
+        KeAcquireSpinLock(&ctx->TimerLock, &irql);
+        due = ctx->SlateRetryDue;
+        KeReleaseSpinLock(&ctx->TimerLock, irql);
+        if (!UkeKbdSlateAttemptDue((unsigned)ctx->SlateSyncRetryCount, due, KeQueryInterruptTime())) {
+            goto ExitWorker; /* Keep the original deadline when polling early. */
+        }
     }
 
     status = IoGetDeviceInterfaces(&GUID_UKE_GPIOBUTTONS_LAPTOPSLATE_INTERFACE, NULL, 0, &symLinkList);
@@ -2649,6 +2657,7 @@ Done:
         KeReleaseSpinLock(&ctx->TimerLock, irql);
         UkeKbdScheduleDeadlines(ctx);
     }
+ExitWorker:
     InterlockedExchange(&ctx->SlateBusy, 0);
     UkeKbdWorkItemExit(ctx);
 }

@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-12T18:08:56",
+  "generated_at": "2026-12-12T18:31:51",
   "woa_root": "redacted-local-workspace",
   "repo_root": "redacted-local-workspace",
   "file_count": 415,
@@ -326,8 +326,8 @@
     },
     {
       "path": "drivers/uke-adsp/README.md",
-      "size": 1306,
-      "sha256": "ac5d68c1b78bca23c03f81217bcca69d9d41c02c90409f6a0dc251659d46a631"
+      "size": 1593,
+      "sha256": "3c41510aa339c2157690e122893e94f6fe2a2c6d2c1ee396eac43ebe28e3e426"
     },
     {
       "path": "drivers/uke-adsp/build.py",
@@ -956,8 +956,8 @@
     },
     {
       "path": "drivers/uke-hall/README.md",
-      "size": 1254,
-      "sha256": "6cf5541cdc02e3e419b5c694aa16d9406f96925325b8214a4cc6913a76a4c0f6"
+      "size": 1647,
+      "sha256": "9f4379d5b93b34efdb65e8edc59f5b9359407d89500931787b456c45218c2967"
     },
     {
       "path": "drivers/uke-hall/build.py",
@@ -1026,8 +1026,8 @@
     },
     {
       "path": "drivers/uke-kbd/README.md",
-      "size": 4019,
-      "sha256": "b5e71656849cd10cc6dafb58ff281075dc02a3d568e088706422b496855ae54f"
+      "size": 4295,
+      "sha256": "5b356f9f6265e4defa5faded64be0d6ef2aa32b9b071aa9c84129a3d9f59530d"
     },
     {
       "path": "drivers/uke-kbd/build.py",
@@ -1036,8 +1036,8 @@
     },
     {
       "path": "drivers/uke-kbd/src/uke_kbd.c",
-      "size": 163986,
-      "sha256": "f4cf23a91f71ed777136cafc46e62ccd56b286619966ba24867896b51d6ea37d"
+      "size": 164303,
+      "sha256": "c25f03d7a7a918ae598e376b84cecd2978833e3da00b75ea05a3170160cd80a2"
     },
     {
       "path": "drivers/uke-kbd/src/uke_kbd_proto.c",
@@ -1046,18 +1046,18 @@
     },
     {
       "path": "drivers/uke-kbd/src/uke_kbd_proto.h",
-      "size": 18737,
-      "sha256": "02f27887a551b6b9be442dcb982540aad750333c150779767572947716ca89c4"
+      "size": 19036,
+      "sha256": "3d14db2028ac7ea2cd5fed863618ecbfbf4ef33df9948349c7ea329f8089e3d2"
     },
     {
       "path": "drivers/uke-kbd/tests/uke_kbd_host_test.c",
-      "size": 54667,
-      "sha256": "1d076ca2741d6d24c67210735b265de3a7633ef248bf0266fa30919a0428a368"
+      "size": 54965,
+      "sha256": "6c68da51522c668726f0d400d1c985065b86e0abe5fd8ecbb5b60d1149124c59"
     },
     {
       "path": "drivers/uke-kbd/uke_kbd.inf",
       "size": 1981,
-      "sha256": "26193c9fb3f6155ff21f7e276f7c0692d760923dfacbd193042ac8e92e59f126"
+      "sha256": "fd47c45704a9dadbecdd5e2ba5e5ba85fda61fda8152235b9f824eeb9a0dc7eb"
     },
     {
       "path": "drivers/uke-pen/Install-UkePenPro.ps1",
@@ -1436,8 +1436,8 @@
     },
     {
       "path": "drivers/uke-sensors/README.md",
-      "size": 962,
-      "sha256": "6f9be2fec8686f913f4279e152daeb0b5955747fa1013f739526c34fa22756a3"
+      "size": 1253,
+      "sha256": "58a0338c78280ca75f4bf5c7264975266fcedd4e7ce877f71c5cbe15470733f0"
     },
     {
       "path": "drivers/uke-sensors/build.py",

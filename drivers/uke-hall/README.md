@@ -5,6 +5,14 @@
 **Role:** Dual hall sensor HID  
 **Device IDs:** `ACPI\UKEH0001`
 
+## Keyboard posture signal
+
+Version 1.0.0.3 publishes the debounced GPIO 100 sample in the volatile
+`Services\uke_hall\Parameters\Live\HallTabletMode` DWORD. A value of 1
+suppresses folded Pogo input, 0 allows input and 2 invalidates the sample.
+The driver invalidates on poll stop or four consecutive read failures.
+The telemetry switch does not control this value. Verification is OFFLINE.
+
 ## Verification
 
 v1.0.0.1: Host tests pass (60 assertions); PnP status 0; native Windows Lid Switch (`GUID_DEVICE_SYS_BUTTON` / `GUID_DEVICE_LID`, 100 ms poll + 2-sample stability debounce) verified end-to-end on device (Kernel-Power Event 506/507 `Reason: Lid`, `HallLidCloseCount=3`, `HallLidOpenCount=3`).

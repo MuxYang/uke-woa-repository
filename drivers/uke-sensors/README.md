@@ -5,6 +5,13 @@
 **Role:** ADSP SSC sensor hub  
 **Device IDs:** `ACPI\UKES0005`
 
+## FastRPC directory probes
+
+Version 1.0.0.28 (OFFLINE) resolves `<directory>/DIR` against the allowed
+sensor paths, including mapped roots. It opens the parent directory and
+rejects regular files and final reparse points. Resolved-path logging is
+enabled only when `DebugFileLogs` is set.
+
 ## Verification
 
 v1.0.0.20: Host tests pass (56 assertions + worker shutdown); PnP status 0; accelerometer, gyroscope, magnetometer, front ALS, rear SIP1328 ALS (ambient_light_back), and Windows auto-rotation verified on device.

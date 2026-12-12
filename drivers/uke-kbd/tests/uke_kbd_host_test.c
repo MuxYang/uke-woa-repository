@@ -10,6 +10,12 @@ static void TestIdleRecoveryGate(int *passCount, int *failCount)
 
     unsigned misses = 0U;
     unsigned i;
+    assert(UkeKbdSlateAttemptDue(0U, 10000000ULL, 2500000ULL));
+    for (i = 1U; i < 4U; ++i) {
+        assert(!UkeKbdSlateAttemptDue(1U, 10000000ULL, i * 2500000ULL));
+    }
+    assert(UkeKbdSlateAttemptDue(1U, 10000000ULL, 10000000ULL));
+    assert(UkeKbdSlateAttemptDue(1U, 0ULL, 10000001ULL));
     for (i = 0U; i < 12U; ++i) {
         assert(UkeKbdElapsedSeconds(100ULL, 100ULL + i * 2500000ULL) < 3U);
     }
