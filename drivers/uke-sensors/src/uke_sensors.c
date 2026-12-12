@@ -1262,19 +1262,92 @@ static BOOLEAN FrpcResolvePathW(
     return AppendRelPathW(OutPath, Cap, UKE_TFTP_ROOT_DIR_W L"\\readonly", ReqPath);
 }
 
+static void FrpcLogCall(void *UserCtx, const char *Tag, const char *Path, uint32_t Code);
+
+/* Log a resolved Windows path plus a Win32 status into the FastRPC debug log. */
+static void FrpcLogWinPath(void *UserCtx, const char *Tag, const WCHAR *WinPath, uint32_t Code)
+{
+    char ansi[MAX_PATH * 2];
+    int n;
+
+    if (!g_DebugFileLogs) {
+        return;
+    }
+    n = WideCharToMultiByte(CP_ACP, 0, WinPath, -1, ansi, (int)sizeof(ansi), NULL, NULL);
+    if (n <= 0) {
+        ansi[0] = '?';
+        ansi[1] = '\0';
+    }
+    FrpcLogCall(UserCtx, Tag, ansi, Code);
+}
+
 static void *FrpcOpenFile(void *UserCtx, const char *Env, const char *Path, const char *Mode)
 {
     WCHAR winPath[MAX_PATH];
+    char probePath[MAX_PATH];
+    const char *resolvePath = Path;
     BOOLEAN isWrite = (Mode != NULL && (Mode[0] == 'w' || Mode[0] == 'a' || strchr(Mode, '+') != NULL)) ? TRUE : FALSE;
+    BOOLEAN dirProbe = FALSE;
+    size_t pathLen;
     HANDLE h;
-    UNREFERENCED_PARAMETER(UserCtx);
+    BY_HANDLE_FILE_INFORMATION info;
 
     if (Path == NULL || !UkeTftpSanitizePath(Path) || Path[strlen(Path) - 1U] == '/') {
         return NULL;
     }
-    if (!FrpcResolvePathW(Env, Path, isWrite, winPath, MAX_PATH)) {
+
+    /*
+     * apps_std directory probe: the ADSP opens "<dir>/DIR" to ask whether <dir>
+     * exists. Treating it as a regular file makes every probe fail with ENOSUCH,
+     * and the ADSP sensor registry then gives up on its persist directory.
+     */
+    pathLen = strlen(Path);
+    if (pathLen >= 4U && _stricmp(Path + pathLen - 4U, "/DIR") == 0) {
+        if (pathLen >= sizeof(probePath)) {
+            return NULL;
+        }
+        if (pathLen == 4U) {
+            strcpy_s(probePath, sizeof(probePath), "/");
+        } else {
+            memcpy(probePath, Path, pathLen - 4U);
+            probePath[pathLen - 4U] = '\0';
+        }
+        resolvePath = probePath;
+        dirProbe = TRUE;
+    }
+
+    /* Resolve the real directory, so candidate selection never depends on a
+     * synthetic DIR marker existing under a read-only search root. */
+    if (!FrpcResolvePathW(Env, resolvePath, isWrite, winPath, MAX_PATH)) {
+        FrpcLogCall(UserCtx, "FOPEN_RESOLVE_FAIL", Path, 0U);
         return NULL;
     }
+    FrpcLogWinPath(UserCtx, "FOPEN_PATH", winPath, 0U);
+
+    if (dirProbe) {
+        h = CreateFileW(winPath, GENERIC_READ,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+        if (h == INVALID_HANDLE_VALUE) {
+            FrpcLogWinPath(UserCtx, "FOPEN_DIRPROBE_ERR", winPath, (uint32_t)GetLastError());
+            return NULL;
+        }
+        if (!GetFileInformationByHandle(h, &info)) {
+            DWORD error = GetLastError();
+            FrpcLogWinPath(UserCtx, "FOPEN_DIRPROBE_ERR", winPath, (uint32_t)error);
+            CloseHandle(h);
+            return NULL;
+        }
+        if ((info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0U) {
+            DWORD error = ERROR_DIRECTORY;
+            FrpcLogWinPath(UserCtx, "FOPEN_DIRPROBE_ERR", winPath, (uint32_t)error);
+            CloseHandle(h);
+            return NULL;
+        }
+        FrpcLogWinPath(UserCtx, "FOPEN_DIRPROBE_OK", winPath, 0U);
+        return (void *)h;
+    }
+
     if (isWrite) {
         DWORD disp = (Mode != NULL && Mode[0] == 'a') ? OPEN_ALWAYS : CREATE_ALWAYS;
         h = CreateFileW(winPath, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
@@ -1292,7 +1365,11 @@ static void *FrpcOpenFile(void *UserCtx, const char *Env, const char *Path, cons
         h = CreateFileW(winPath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                         NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
     }
-    return (h == INVALID_HANDLE_VALUE) ? NULL : (void *)h;
+    if (h == INVALID_HANDLE_VALUE) {
+        FrpcLogWinPath(UserCtx, "FOPEN_CREATE_ERR", winPath, (uint32_t)GetLastError());
+        return NULL;
+    }
+    return (void *)h;
 }
 
 static int32_t FrpcReadFile(void *UserCtx, void *Fh, uint8_t *Buf, uint32_t Len)
