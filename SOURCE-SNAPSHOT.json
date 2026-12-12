@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-12T17:52:21",
+  "generated_at": "2026-12-12T17:52:22",
   "woa_root": "redacted-local-workspace",
   "repo_root": "redacted-local-workspace",
   "file_count": 415,
@@ -391,8 +391,8 @@
     },
     {
       "path": "drivers/uke-audio/README.md",
-      "size": 1243,
-      "sha256": "c67ccc93d0e031408e1efe3a616e58606ac011138cec2b859a3a631caa52abef"
+      "size": 1814,
+      "sha256": "f83caa24ca8a3dfb0b1648ee465bb606fede5ee17f9c3de1b0acdf6cdc10b1d0"
     },
     {
       "path": "drivers/uke-audio/build.py",
@@ -411,8 +411,8 @@
     },
     {
       "path": "drivers/uke-audio/src/uke_audio_hw.c",
-      "size": 170837,
-      "sha256": "96271cef710b33c3ed9908e9473ec537f4f8685a5072624925b2167040c01855"
+      "size": 171335,
+      "sha256": "aadc90378c0ed1eb31a4028aadbb7c6a8a68b510ab456a5bebdf2fcc4b877ae6"
     },
     {
       "path": "drivers/uke-audio/src/uke_audio_hw.h",

@@ -13,6 +13,10 @@ Host tests pass (542 assertions); PnP status 0 (1.0.0.64); 4-speaker FS19xx play
 
 Requires ADSP firmware and fs19xx.fsm from the user's own device; firmware is not in this repository. The host test skips the stock fs19xx.fsm checks when the file is absent; place it at firmware/fs19xx.fsm to run them.
 
+## Microphone selectors
+
+With no registry overrides the driver uses the vendor capture tuple: `MicMapSel=1` (ADC3 slave port 1 -> master port 4 -> SWR_MIC8 -> DEC5), `MicBiasFix=1`, `MicFrameSel=1`, `MicHCtrlSel=1` and `MicTxfeInit=1` (vendor TXFE static init). The legacy path is still reachable by writing the selector explicitly under `Services\uke_audio\Parameters` (for example `MicTxfeInit=0`), and is kept as the fail-closed fallback in the select helpers. `MicSnapEn=1` enables the read-only codec/SoundWire register snapshot used to diagnose a silent ADC path.
+
 ## Build
 
 Prerequisites: MSVC 14.51, WDK/SDK 10.0.26100, Python 3.11+.
