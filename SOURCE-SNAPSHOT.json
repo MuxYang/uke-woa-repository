@@ -1066,8 +1066,8 @@
     },
     {
       "path": "drivers/uke-pen/README.md",
-      "size": 6191,
-      "sha256": "b0221a68c6c3b5a5925ec4d527279a0ae84cd876a9477872a8071f42f7dd8dfa"
+      "size": 6183,
+      "sha256": "842fe83ec6396d2e933604a724cf71e875df211c81a1c985b550b595732daefd"
     },
     {
       "path": "drivers/uke-pen/autopair/package/AppxManifest.xml",
