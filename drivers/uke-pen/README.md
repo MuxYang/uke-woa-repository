@@ -7,7 +7,7 @@
 
 ## M80p button mapping (1.0.0.16)
 
-M80p shortcuts require the new [UkePadHub WinUI 3 console](https://github.com/yangyishuo1124/uke-pad-hub) with mapping protocol v1. Apply the complete map there after installing both drivers. A clean installation has no M80p shortcuts until a map is applied.
+M80p shortcuts require the new [Pad 7 WinUI 3 console](https://github.com/yangyishuo1124/uke-pad-hub) with mapping protocol v1. Apply the complete map there after installing both drivers. A clean installation has no M80p shortcuts until a map is applied.
 Do not run an older radio helper alongside this driver. The separate HID filter still transports BLE reports.
 The Pro gesture path is independent.
 
@@ -70,7 +70,7 @@ Integrated stylus HID driver combining Novatek panel hand frames and BLE pressur
 ### Standard pen mouse gate (uke_pen_hidfix 1.0.0.10)
 
 The M80p mouse collection uses relative input report 1. The filter preserves the report ID
-and returns a neutral payload by default. A short-lived global event owned by UkePadHub
+and returns a neutral payload by default. A short-lived global event owned by Pad 7
 permits motion while the radio helper streams pointer data. A passive work item refreshes
 the cached permission at most every 50 ms. It expires after 150 ms without refresh.
 Pro reports, keyboard reports and pressure forwarding are independent of this gate.
