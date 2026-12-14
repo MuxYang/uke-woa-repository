@@ -115,6 +115,10 @@ typedef struct _UKE_KBD_CTX {
     WDFIOTARGET     GpioStatusTarget;
 
     volatile LONG   IrqPending;
+    volatile LONG   DetachedIrqSeen;
+    volatile LONG64 DetachedSince;
+    volatile LONG64 LastReplug;
+    volatile LONG ReplugQueries, ReplugReplies, ReplugErrors, ReplugActive;
     volatile LONG   IsrCount;
     volatile LONG   InterruptEnableCount;
     volatile LONG   InterruptDisableCount;
@@ -1016,6 +1020,12 @@ static NTSTATUS UkeKbdReadAndDispatchOnce(_In_ PUKE_KBD_CTX Ctx)
 
     if (vendorInfo.HasPogoStatus) {
         BOOLEAN nowConn = (vendorInfo.Connected != 0U);
+        if (Ctx->ReplugActive) InterlockedIncrement(&Ctx->ReplugReplies);
+        if (nowConn) {
+            InterlockedExchange64(&Ctx->DetachedSince, 0);
+        } else {
+            InterlockedCompareExchange64(&Ctx->DetachedSince, (LONG64)KeQueryInterruptTime(), 0);
+        }
         if (InterlockedCompareExchange(&Ctx->ProbeOutstanding, 0, 0) != 0 &&
             InterlockedCompareExchange64(&Ctx->LastProbeSentTick, 0, 0) != 0 &&
             InterlockedCompareExchange(&Ctx->ProbeStatusSeen, 1, 0) == 0) {
@@ -1687,7 +1697,7 @@ static VOID UkeKbdActivateKeyboardAndTouchpad(_In_ PUKE_KBD_CTX Ctx)
 HostInitEnd:
     Ctx->InHostInit = FALSE;
     if (completed && InterlockedCompareExchange(&Ctx->DeviceReady, 0, 0) != 0) {
-        Ctx->LastConnected = TRUE;
+        /* Preserve the last Pogo report, including detach during init. */
         InterlockedExchange(&Ctx->HostInitDone, 1);
         /*
          * Consume the one-shot version query only now that activation actually
@@ -2134,6 +2144,14 @@ static VOID UkeKbdRunPendingReactivation(_In_ PUKE_KBD_CTX Ctx)
     UkeKbdActivateKeyboardAndTouchpad(Ctx);
 }
 
+static BOOLEAN UkeKbdReplugReady(PUKE_KBD_CTX ctx, ULONGLONG now)
+{
+    return (BOOLEAN)UkeKbdReplugDue(now, (ULONGLONG)InterlockedCompareExchange64(&ctx->DetachedSince, 0, 0),
+        (ULONGLONG)InterlockedCompareExchange64(&ctx->LastReplug, 0, 0),
+        ctx->DeviceReady && ctx->HostInitDone && !ctx->FwRetryInProgress && !ctx->BootloaderRetryPending &&
+        !ctx->FwActivationPending, ctx->PogoConnected, ctx->TabletHallActive);
+}
+
 static VOID EvtReadWorkItem(_In_ WDFWORKITEM WorkItem)
 {
     PUKE_KBD_CTX ctx = UkeKbdGetCtx(WdfWorkItemGetParentObject(WorkItem));
@@ -2268,6 +2286,26 @@ static VOID EvtReadWorkItem(_In_ WDFWORKITEM WorkItem)
         }
         UkeKbdRunPendingReactivation(ctx);
         UkeKbdArmIrqGuard(ctx, FALSE, !NT_SUCCESS(status));
+    }
+
+    /* Serialized with IRQ reads. Never issue another query just because a reply raised IRQ. */
+    if (iter < 16U && UkeKbdReplugReady(ctx, KeQueryInterruptTime())) {
+        NTSTATUS st;
+        InterlockedExchange64(&ctx->LastReplug, (LONG64)KeQueryInterruptTime());
+        InterlockedIncrement(&ctx->ReplugQueries);
+        st = UkeKbdSendHostCmd1(ctx, 0x31U, 0x38U, 0xA1U, 0x01U);
+        if (NT_SUCCESS(st)) {
+            UkeKbdSleepMs(20U);
+            if (ctx->DeviceReady) {
+                ctx->ReplugActive = 1;
+                st = UkeKbdReadAndDispatchOnce(ctx);
+                ctx->ReplugActive = 0;
+                UkeKbdRunPendingReactivation(ctx);
+            }
+        }
+        if (!NT_SUCCESS(st)) InterlockedIncrement(&ctx->ReplugErrors);
+        if (ctx->ReplugQueries <= 20 || ctx->ReplugQueries % 20 == 0 || ctx->PogoConnected)
+            UkeKbdMarkDiagDirty(ctx);
     }
 
     if (iter == 16U &&
@@ -2737,6 +2775,9 @@ static VOID EvtDiagWorkItem(_In_ WDFWORKITEM WorkItem)
     UkeKbdWriteParamDword(L"FnComboCount", ctx->FnComboCount);
     UkeKbdWriteParamDword(L"BacklightLevel", (ULONG)ctx->BacklightLevel);
     UkeKbdWriteParamDword(L"PogoRawStatus", ctx->LastPogoRawStatus);
+    UkeKbdWriteParamDword(L"ReplugQueries", (ULONG)ctx->ReplugQueries);
+    UkeKbdWriteParamDword(L"ReplugReplies", (ULONG)ctx->ReplugReplies);
+    UkeKbdWriteParamDword(L"ReplugErrors", (ULONG)ctx->ReplugErrors);
     UkeKbdWriteParamDword(L"ReactivateCount", ctx->ReactivateCount);
     UkeKbdWriteParamDword(L"LedWriteCount", ctx->LedWriteCount);
     UkeKbdWriteParamDword(L"LastLedCapsOn", ctx->LastLedCapsOn);
@@ -3215,8 +3256,21 @@ static VOID EvtDiagTimer(_In_ WDFTIMER Timer)
     KeReleaseSpinLock(&ctx->TimerLock, irql);
 
     read = UkeKbdHealthWatchdog(ctx);
-    if (ctx->HostInitDone != 0 && ctx->PogoConnected != 0 && ctx->TlmmPin116 != NULL) {
-        UkeKbdArmIrqGuard(ctx, FALSE, FALSE);
+    if (tabletPoll && UkeKbdReplugReady(ctx, now)) read = TRUE;
+    if (ctx->HostInitDone != 0 && ctx->TlmmPin116 != NULL) {
+        if (ctx->PogoConnected != 0) {
+            InterlockedExchange(&ctx->DetachedIrqSeen, 0);
+            UkeKbdArmIrqGuard(ctx, FALSE, FALSE);
+        } else if (tabletPoll && !ctx->TabletHallActive) {
+            BOOLEAN latched = (READ_REGISTER_ULONG(&ctx->TlmmPin116[3U]) & 1U) != 0U;
+            BOOLEAN high = (READ_REGISTER_ULONG(&ctx->TlmmPin116[1U]) & 1U) != 0U;
+            if (!UkeKbdIrqCheckNeeded(TRUE, latched, high, FALSE)) {
+                InterlockedExchange(&ctx->DetachedIrqSeen, 0);
+            } else if (InterlockedCompareExchange(&ctx->DetachedIrqSeen, 1, 0) == 0) {
+                InterlockedExchange(&ctx->IrqPending, 1);
+                read = TRUE;
+            }
+        }
     }
     last = InterlockedCompareExchange64(&ctx->LastFwRetryTick, 0, 0);
     if (ctx->BootloaderRetryPending != 0 && ctx->FwRetryInProgress == 0 &&
@@ -3731,6 +3785,7 @@ static NTSTATUS EvtDeviceD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_ST
     }
 
     UkeKbdReleaseLostInput(ctx);
+    InterlockedExchange(&ctx->DetachedIrqSeen, 0);
     ctx->IrqGuardGeneration = -1;
     ctx->TabletPollDue = KeQueryInterruptTime();
     InterlockedExchange(&ctx->DeviceReady, 1);

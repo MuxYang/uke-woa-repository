@@ -1183,6 +1183,15 @@ int main(void)
     {
         int extPass = 0;
         int extFail = 0;
+        if (UkeKbdReplugDue(4999999+1,1,0,1,0,0) == 0) ++extPass; else ++extFail;
+        if (UkeKbdReplugDue(5000001,1,0,1,0,0) == 1) ++extPass; else ++extFail;
+        if (UkeKbdReplugDue(100000001,1,95000001,1,0,0) == 1) ++extPass; else ++extFail;
+        if (UkeKbdReplugDue(105000001,1,100000001,1,0,0) == 0) ++extPass; else ++extFail;
+        if (UkeKbdReplugDue(130000001,1,100000001,1,0,0) == 1) ++extPass; else ++extFail;
+        if (UkeKbdReplugDue(5000001,1,0,0,0,0) == 0) ++extPass; else ++extFail;
+        if (UkeKbdReplugDue(5000001,1,0,1,1,0) == 0) ++extPass; else ++extFail;
+        if (UkeKbdReplugDue(5000001,1,0,1,0,1) == 0) ++extPass; else ++extFail;
+        if (UkeKbdReplugDue(5000001,0,0,1,0,0) == 0) ++extPass; else ++extFail;
         TestNanosicAuditExtensions(&extPass, &extFail);
         TestHealthWatchdog(&extPass, &extFail);
         TestIdleRecoveryGate(&extPass, &extFail);
@@ -1192,7 +1201,7 @@ int main(void)
         TestSlateModeLogic(&extPass, &extFail);
         TestNativeBacklightProto(&extPass, &extFail);
         TestWinCtrlBacklightCombo(&extPass, &extFail);
-        if (extFail != 0 || extPass != 46) {
+        if (extFail != 0 || extPass != 55) {
             printf("UKE_KBD_HOST_TEST=FAIL (extPass=%d extFail=%d)\n", extPass, extFail);
             return 1;
         }

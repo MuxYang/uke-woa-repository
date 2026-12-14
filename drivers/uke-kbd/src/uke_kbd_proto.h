@@ -15,6 +15,8 @@ typedef uint32_t uke_u32;
 typedef uint64_t uke_u64;
 #endif
 
+int UkeKbdReplugDue(uke_u64 now, uke_u64 start, uke_u64 last, int ready, int connected, int folded);
+
 #define UKE_KBD_I2C_READ_LEN        68U
 #define UKE_KBD_I2C_READ_CMD_BYTE   0x4CU
 #define UKE_KBD_HID_DESC_LEN        617U
