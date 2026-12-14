@@ -89,6 +89,13 @@ int main(void)
         UkeHidFixClassifyReadReport(UKE_PEN_MODEL_P81C, r1, sizeof(r1), 1U, &act);
         CHECK(act.Disposition == UKE_HIDFIX_PASSTHROUGH,
               "Report 1 mouse passes through");
+        CHECK(!UkeHidFixGateMouse(UKE_PEN_MODEL_P81C,r1,sizeof(r1),0) && r1[2]==1, "Pro untouched");
+        CHECK(UkeHidFixGateMouse(UKE_PEN_MODEL_M80P,r1,sizeof(r1),1) && r1[3]==2, "active movement");
+        CHECK(!UkeHidFixGateMouse(UKE_PEN_MODEL_M80P,r1,1,0), "short input ignored");
+        CHECK(UkeHidFixGateMouse(UKE_PEN_MODEL_M80P,r1,sizeof(r1),0) &&
+              r1[0]==1 && !r1[2] && !r1[3], "neutral inactive mouse");
+        r1[0]=2; r1[1]=110;
+        CHECK(!UkeHidFixGateMouse(UKE_PEN_MODEL_M80P,r1,2,0) && r1[1]==110,"body untouched");
     }
 
     /* 4. Ring buffer FIFO & overflow */

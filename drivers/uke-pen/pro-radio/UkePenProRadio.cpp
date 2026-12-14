@@ -99,9 +99,6 @@ struct PenSettings {
     uint32_t actProDoubleTap   = PEN_ACT_ERASER;
     uint32_t actProSlideUp     = PEN_ACT_BRUSH_UP;
     uint32_t actProSlideDown   = PEN_ACT_BRUSH_DOWN;
-    uint32_t actM80pFocus      = PEN_ACT_UNDO;
-    uint32_t actM80pShot       = PEN_ACT_SCREENSHOT;
-    uint32_t actM80pWrite      = PEN_ACT_ERASER;
 };
 
 struct PenLiveStatus {
@@ -208,7 +205,7 @@ static PenSettings LoadPenSettings()
             if (specified) *specified = true;
             return std::min<uint32_t>(val, maxV);
         };
-        s.mappingEnabled    = rd(L"MappingEnabled",    1, 1);
+        s.mappingEnabled    = rd(L"ProMappingEnabled",    1, 1);
         s.squeezeEnable     = rd(L"SqueezeEnable",     1, 1);
         s.squeezeLevel      = rd(L"SqueezeLevel",      2, 4);
         s.doubleTapEnable   = rd(L"DoubleTapEnable",   1, 1);
@@ -227,9 +224,6 @@ static PenSettings LoadPenSettings()
         s.actProDoubleTap   = rd(L"ActProDoubleTap",   PEN_ACT_ERASER,     PEN_ACT_PASSTHROUGH);
         s.actProSlideUp     = rd(L"ActProSlideUp",     PEN_ACT_BRUSH_UP,   PEN_ACT_PASSTHROUGH);
         s.actProSlideDown   = rd(L"ActProSlideDown",   PEN_ACT_BRUSH_DOWN, PEN_ACT_PASSTHROUGH);
-        s.actM80pFocus      = rd(L"ActM80pFocus",      PEN_ACT_UNDO,       PEN_ACT_PASSTHROUGH);
-        s.actM80pShot       = rd(L"ActM80pShot",       PEN_ACT_SCREENSHOT, PEN_ACT_PASSTHROUGH);
-        s.actM80pWrite      = rd(L"ActM80pWrite",      PEN_ACT_ERASER,     PEN_ACT_PASSTHROUGH);
         RegCloseKey(hKey);
     }
     {
@@ -562,17 +556,6 @@ static LRESULT CALLBACK RawInputWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
                     const RAWKEYBOARD &kb = ri->data.keyboard;
                     const bool isDown = (kb.Flags & RI_KEY_BREAK) == 0;
                     if (penKind == 1 && isDown) {
-                        /* Focus Pen M80p (0022:4D80): 0x6E Focus, 0x4B Screenshot/PgUp, 0x4E Write/PgDn */
-                        PenSettings s = GetPenSettingsSnapshot();
-                        if (s.mappingEnabled) {
-                            if (kb.VKey == VK_F19) {
-                                ExecutePenAction(s.actM80pFocus, L"焦点键");
-                            } else if (kb.VKey == VK_PRIOR) {
-                                ExecutePenAction(s.actM80pShot, L"截屏键");
-                            } else if (kb.VKey == VK_NEXT) {
-                                ExecutePenAction(s.actM80pWrite, L"书写键");
-                            }
-                        }
                         Logf("m80p_key vkey=0x%02X make=0x%02X flags=0x%02X", kb.VKey, kb.MakeCode, kb.Flags);
                     } else if (penKind == 2 && isDown) {
                         Logf("p81c_raw vkey=0x%02X make=0x%02X flags=0x%02X", kb.VKey, kb.MakeCode, kb.Flags);

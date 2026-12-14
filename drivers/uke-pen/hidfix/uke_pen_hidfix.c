@@ -34,6 +34,8 @@ typedef struct _UKE_HIDFIX_CTX {
     PFILE_OBJECT PenFileObject;
     UKE_HIDFIX_RING Ring;
     LONGLONG NextOpenRetry100ns;
+    LONG64 MouseCheck;
+    LONG64 MouseUntil;
     LONG DeviceReady;
     LONG PenTargetReady;
     UCHAR PenModel;
@@ -227,6 +229,27 @@ static BOOLEAN UkeHidFixOpenPenTarget(PUKE_HIDFIX_CTX ctx)
     return opened;
 }
 
+/* The radio helper owns a manual-reset event for the lifetime of its FE11 stream.
+ * Open only at PASSIVE_LEVEL. Never retain a user object after the helper exits. */
+static VOID RefreshMouseGate(PUKE_HIDFIX_CTX ctx, LONGLONG now)
+{
+    UNICODE_STRING name = RTL_CONSTANT_STRING(L"\\BaseNamedObjects\\UkeM80pAirStreamV1");
+    OBJECT_ATTRIBUTES oa;
+    HANDLE gate;
+
+    LONGLONG until = 0;
+    if (ctx->PenModel != UKE_PEN_MODEL_M80P ||
+        now < InterlockedCompareExchange64(&ctx->MouseCheck, 0, 0)) return;
+    InterlockedExchange64(&ctx->MouseCheck, now + 50 * (LONGLONG)UKE_PEN_MS);
+    InitializeObjectAttributes(&oa, &name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    if (NT_SUCCESS(ZwOpenEvent(&gate, SYNCHRONIZE, &oa))) {
+
+        until = now + 150 * (LONGLONG)UKE_PEN_MS;
+        ZwClose(gate);
+    }
+    InterlockedExchange64(&ctx->MouseUntil, until);
+}
+
 static VOID EvtForwardWorkItem(_In_ WDFWORKITEM WorkItem)
 {
     PUKE_HIDFIX_CTX ctx = UkeHidFixGetCtx(WdfWorkItemGetParentObject(WorkItem));
@@ -237,6 +260,7 @@ static VOID EvtForwardWorkItem(_In_ WDFWORKITEM WorkItem)
     }
 
     now = UkeHidFixNow();
+    RefreshMouseGate(ctx, now);
     if (ctx->PenTarget == NULL) {
         if (now < ctx->NextOpenRetry100ns) {
             return;
@@ -334,6 +358,13 @@ static VOID EvtReadReportCompletion(
             uke_u8 targetReady = (InterlockedCompareExchange(&ctx->PenTargetReady, 0, 0) != 0) ? 1U : 0U;
             uke_u8 suppress = (ctx->SuppressRawKeys != FALSE && targetReady != 0U) ? 1U : 0U;
 
+            if (ctx->PenModel == UKE_PEN_MODEL_M80P && buf[0] == 1U) {
+                LONGLONG stamp = UkeHidFixNow();
+                int active = stamp < InterlockedCompareExchange64(&ctx->MouseUntil, 0, 0);
+                (void)UkeHidFixGateMouse(ctx->PenModel, buf, (uke_u32)info, active);
+                if (stamp >= InterlockedCompareExchange64(&ctx->MouseCheck, 0, 0))
+                    WdfWorkItemEnqueue(ctx->ForwardWorkItem);
+            }
             UkeHidFixClassifyReadReport(ctx->PenModel, buf, (uke_u32)info, suppress, &action);
             if (action.Disposition == UKE_HIDFIX_FORWARD_BLE) {
                 BOOLEAN enqueue = FALSE;
@@ -440,6 +471,8 @@ static NTSTATUS EvtDeviceD0Entry(
     UNREFERENCED_PARAMETER(PreviousState);
 
     WdfSpinLockAcquire(ctx->Lock);
+    InterlockedExchange64(&ctx->MouseUntil, 0);
+    InterlockedExchange64(&ctx->MouseCheck, 0);
     ctx->Stopping = FALSE;
     UkeHidFixRingInit(&ctx->Ring);
     WdfSpinLockRelease(ctx->Lock);

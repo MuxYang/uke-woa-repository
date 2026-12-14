@@ -64,7 +64,10 @@ typedef struct _UKE_PEN_CTX {
     LONG DeviceReady;
     UKE_PEN_STATE State;
     WDFSPINLOCK Lock;
-    WDFTIMER Timer;
+    WDFTIMER Timer, MapTimer;
+    WDFWAITLOCK MapWriter;
+    UKE_BUTTON_MAP Map;
+    UKE_BUTTON_RUNTIME Buttons;
     WDFWORKITEM PollWorkItem;
     WDFWORKITEM HapticWorkItem;
     WDFQUEUE Queue;
@@ -299,6 +302,9 @@ static VOID UkePenEmitAuxLocked(PUKE_PEN_CTX ctx)
         WdfWorkItemEnqueue(ctx->HapticWorkItem);
     }
 }
+
+#include "uke_pen_map_io.inc"
+
 
 static VOID UkePenEmitLocked(PUKE_PEN_CTX ctx, UKE_PEN_REPORT *report)
 {
@@ -1073,11 +1079,13 @@ static VOID EvtIoSubmit(PUKE_PEN_CTX ctx, WDFREQUEST Request, size_t InputBuffer
             break;
         }
         if (submit->BleReportId == UKE_PEN_BLE_ID_BODY) {
+            MapInputLocked(ctx, submit->BleBody[0]);
             InterlockedExchange(&ctx->TelemetryPending, 1);
         }
         UkePenBuildReport(&ctx->State, (uke_u64)now, &report);
         break;
     case UKE_PEN_SUBMIT_DISCONNECT:
+        RtlZeroMemory(&ctx->Buttons, sizeof(ctx->Buttons));
         (void)UkePenBleDisconnect(&ctx->State, (uke_u64)now, &report);
         break;
     case UKE_PEN_SUBMIT_CONNECTED:
@@ -1092,6 +1100,8 @@ static VOID EvtIoSubmit(PUKE_PEN_CTX ctx, WDFREQUEST Request, size_t InputBuffer
             ctx->HandConfig.model = UKE_PEN_MODEL_P81C;
             InterlockedExchange(&ctx->TouchPenModeDesired, 3);
         }
+        if (!submit->BleConnected || ctx->State.BleModel != UKE_PEN_MODEL_M80P)
+            RtlZeroMemory(&ctx->Buttons, sizeof(ctx->Buttons));
         UkePenSetBleConnected(&ctx->State, submit->BleConnected, (uke_u64)now);
         UkePenBuildReport(&ctx->State, (uke_u64)now, &report);
         break;
@@ -1168,6 +1178,7 @@ static VOID EvtIoReset(PUKE_PEN_CTX ctx, WDFREQUEST Request)
     twist = ctx->State.TwistMode;
     model = ctx->State.BleModel;
     UkePenReset(&ctx->State);
+    RtlZeroMemory(&ctx->Buttons, sizeof(ctx->Buttons));
     UkePenSetConfig(&ctx->State, doubleTap, slide, haptics, twist);
     ctx->State.BleModel = model;
     InterlockedExchange(&ctx->TouchActiveDesired, 0);
@@ -1322,6 +1333,11 @@ static VOID EvtIoDeviceControl(WDFQUEUE Queue, WDFREQUEST Request,
     PUKE_PEN_CTX ctx = UkePenGetCtx(device);
 
     switch (IoControlCode) {
+    case IOCTL_UKE_PEN_SET_BUTTON_MAP:
+    case IOCTL_UKE_PEN_GET_BUTTON_MAP:
+    case IOCTL_UKE_PEN_POP_BUTTON_EVENT:
+        MapIo(ctx, Request, IoControlCode, InputBufferLength);
+        break;
     case IOCTL_UKE_PEN_SUBMIT:
         EvtIoSubmit(ctx, Request, InputBufferLength);
         break;
@@ -1484,6 +1500,7 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     RtlZeroMemory(ctx, sizeof(*ctx));
     ctx->Device = device;
     UkePenReset(&ctx->State);
+    RtlZeroMemory(&ctx->Buttons, sizeof(ctx->Buttons));
 
     WDF_OBJECT_ATTRIBUTES_INIT(&lockAttributes);
     lockAttributes.ParentObject = device;
@@ -1491,6 +1508,10 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     if (!NT_SUCCESS(status)) {
         return UkePenStartupResult(Driver, 2, status);
     }
+
+    status = WdfWaitLockCreate(&lockAttributes, &ctx->MapWriter);
+    if (!NT_SUCCESS(status)) return status;
+    MapLoad(ctx);
 
     /* 0 (default) keeps the user-mode bridge as the panel source; only an
      * explicit 1 enables polling of uke_touch_hid from the timer. */
@@ -1592,6 +1613,10 @@ static NTSTATUS EvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     if (!NT_SUCCESS(status)) {
         return UkePenStartupResult(Driver, 5, status);
     }
+    WDF_TIMER_CONFIG_INIT(&timerConfig, MapTick);
+    timerConfig.AutomaticSerialization = FALSE;
+    status = WdfTimerCreate(&timerConfig, &timerAttributes, &ctx->MapTimer);
+    if (!NT_SUCCESS(status)) return status;
     return UkePenStartupResult(Driver, 6, STATUS_SUCCESS);
 }
 
@@ -1610,6 +1635,7 @@ static NTSTATUS EvtDeviceD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE TargetS
     UNREFERENCED_PARAMETER(TargetState);
     WdfSpinLockAcquire(ctx->Lock);
     ctx->Stopping = TRUE;
+    RtlZeroMemory(&ctx->Buttons, sizeof(ctx->Buttons));
     ctx->HandWasPresent = FALSE;
     UkePenReleaseSideButtons(&ctx->State);
     ctx->State.LastBodyCode = 0U;
@@ -1618,6 +1644,7 @@ static NTSTATUS EvtDeviceD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE TargetS
     UkePenPanelPollReset(&ctx->PanelPoll);
     WdfSpinLockRelease(ctx->Lock);
     UkePenUnsubscribePanel(ctx);
+    if (ctx->MapTimer) WdfTimerStop(ctx->MapTimer, TRUE);
     WdfTimerStop(ctx->Timer, TRUE);
     if (ctx->PollWorkItem != NULL) {
         WdfWorkItemFlush(ctx->PollWorkItem);
@@ -1673,10 +1700,12 @@ static NTSTATUS EvtDeviceReleaseHardware(WDFDEVICE Device, WDFCMRESLIST Resource
 
     WdfSpinLockAcquire(ctx->Lock);
     ctx->Stopping = TRUE;
+    RtlZeroMemory(&ctx->Buttons, sizeof(ctx->Buttons));
     InterlockedExchange(&ctx->DeviceReady, 0);
     UkePenPanelPollReset(&ctx->PanelPoll);
     WdfSpinLockRelease(ctx->Lock);
     UkePenUnsubscribePanel(ctx);
+    if (ctx->MapTimer) WdfTimerStop(ctx->MapTimer, TRUE);
     WdfTimerStop(ctx->Timer, TRUE);
     if (ctx->PollWorkItem != NULL) {
         WdfWorkItemFlush(ctx->PollWorkItem);

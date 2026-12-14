@@ -122,7 +122,7 @@ typedef int64_t  uke_i64;
 #define UKE_PEN_HAPTICS_CAPS_LEN      51U
 #define UKE_PEN_HAPTICS_OUT_REPORT_ID 5U
 #define UKE_PEN_HAPTICS_OUT_LEN       7U
-#define UKE_PEN_DESC_LEN              444U
+#define UKE_PEN_DESC_LEN              469U
 
 /* Default Xiaomi VID and P81c vendor product id for Transducer Vendor ID. */
 #define UKE_PEN_VENDOR_ID_XIAOMI      0x2717U
@@ -525,3 +525,30 @@ uke_u16 UkePenScalePressureRange(uke_u16 raw, uke_u16 rawMax);
 
 /* Report descriptor: integrated pen top-level collection 0x0D/0x02. */
 extern const uke_u8 g_UkePenHidDescriptor[UKE_PEN_DESC_LEN];
+
+/* SPDX-License-Identifier: MIT */
+/* Fixed-width wire format. No user pointers or action presets. */
+#define UKE_MAP_CAP 32U
+#define UKE_MAP_VERSION 1U
+#define UKE_CONSUMER_ID 7U
+enum { UkeDown, UkeUp, UkeClick, UkeDouble, UkeHold };
+enum { UkeNone, UkeKeyboard, UkeConsumer, UkeNotify };
+typedef struct {
+    uke_u8 Source, Trigger, Type, Modifiers;
+    uke_u16 Usage, Flags;
+    uke_u32 Reserved;
+} UKE_BINDING;
+typedef struct {
+    uke_u32 Size, Version, Count, Flags;
+    uke_u32 DoubleMs, HoldMs, DebounceMs, Reserved[5];
+    UKE_BINDING Entries[UKE_MAP_CAP];
+} UKE_BUTTON_MAP;
+typedef struct {
+    uke_u64 Start, PendingUntil, LastDown;
+    uke_u8 Held, Pending, LongSent, LastSource;
+    uke_u32 Head, Count;
+    uke_u32 Events[16];
+} UKE_BUTTON_RUNTIME;
+int UkeMapValid(const UKE_BUTTON_MAP *m);
+int UkeMapStep(UKE_PEN_STATE *s, const UKE_BUTTON_MAP *m,
+               UKE_BUTTON_RUNTIME *r, int input, uke_u64 now);
