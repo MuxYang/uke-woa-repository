@@ -204,6 +204,9 @@ const uke_u8 g_UkePenHidDescriptor[UKE_PEN_DESC_LEN] = {
     0x81U, 0x00U,                         /*   Input (Data,Array,Abs) */
     0xC0U,                                /* End Collection (Keyboard) */
 
+    /* Consumer Control, one 16-bit usage, ID 7. */
+    0x05U, 0x0cU, 0x09U, 0x01U, 0xa1U, 0x01U, 0x85U, 0x07U, 0x15U, 0x00U, 0x26U, 0xffU, 0x03U, 0x19U, 0x00U, 0x2aU, 0xffU, 0x03U, 0x75U, 0x10U, 0x95U, 0x01U, 0x81U, 0x00U, 0xc0U,
+
     /* --- Collection 3: Radial Controller (Report ID 3: 3 bytes) --- */
     0x05U, 0x01U,                         /* Usage Page (Generic Desktop) */
     0x09U, 0x0EU,                         /* Usage (Interactive Control) */
@@ -497,6 +500,8 @@ static void UkePenHandleBodyGesture(UKE_PEN_STATE *state, uke_u8 code,
 {
     uke_u8 previous = state->LastBodyCode;
     state->LastBodyCode = code;
+    /* M80p has no built-in actions. Its accepted reports go to the map engine. */
+    if (state->BleModel == UKE_PEN_MODEL_M80P) return;
 
     /* Real keyboard reports carry a usage and a zero release. The legacy
      * protocol uses discrete action codes, with a paired release for squeeze. */
@@ -508,7 +513,7 @@ static void UkePenHandleBodyGesture(UKE_PEN_STATE *state, uke_u8 code,
      * previous secondary button press if the zero report was lost. */
     state->SecondaryBarrel = 0U;
     if (code == 0x6EU) {
-        code = (state->BleModel == UKE_PEN_MODEL_M80P) ? 0x05U : 0x01U;
+        code = 0x01U;
     } else if (state->BleModel != UKE_PEN_MODEL_M80P) {
         switch (code) {
         case 0x58U: code = 0x02U; break;
@@ -555,18 +560,6 @@ static void UkePenHandleBodyGesture(UKE_PEN_STATE *state, uke_u8 code,
         }
         if (state->SlideMode != UKE_PEN_SLIDE_DISABLED && state->HapticsEnabled) {
             (void)UkePenHapticsEnqueue(state, 0x1003U, 60U, 1U, 0U, 0x14U, now);
-        }
-        break;
-    case 0x05U: /* Legacy M80p Focus button */
-    case 0x06U: /* Legacy M80p secondary action */
-        if (state->BleModel == UKE_PEN_MODEL_M80P) {
-            UkePenAuxPushKeyTap(state, 0x08U, (code == 0x05U) ? 0x6EU : 0x6FU);
-        }
-        break;
-    case 0x4BU: /* M80p screenshot button */
-    case 0x4EU: /* M80p writing button */
-        if (state->BleModel == UKE_PEN_MODEL_M80P) {
-            UkePenAuxPushKeyTap(state, 0x08U, (code == 0x4BU) ? 0x6FU : 0x6DU);
         }
         break;
     default:
@@ -1829,3 +1822,5 @@ int UkePenHapticsDequeue(
     }
     return 0;
 }
+
+#include "uke_pen_map.inc"

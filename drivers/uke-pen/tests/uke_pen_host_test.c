@@ -52,7 +52,7 @@ static void TestDescriptor(void)
     int seenUsagePage = 0;
 
     CHECK_EQ(sizeof(g_UkePenHidDescriptor), UKE_PEN_DESC_LEN);
-    CHECK_EQ(UKE_PEN_DESC_LEN, 444);
+    CHECK_EQ(UKE_PEN_DESC_LEN, 469);
     CHECK_EQ(UKE_PEN_REPORT_LEN, 23);
 
     /* Full structural HID short-item descriptor parser. */
@@ -104,6 +104,7 @@ static void TestDescriptor(void)
     }
 
     CHECK_EQ(pos, UKE_PEN_DESC_LEN);
+    CHECK_EQ(inputBits[7], 16U);
     CHECK_EQ(colDepth, 0);
     CHECK_EQ(seenUsagePage, 1);
     CHECK_EQ(inputBits[UKE_PEN_REPORT_ID], (UKE_PEN_REPORT_LEN - 1U) * 8U);
@@ -990,30 +991,78 @@ static void TestNativeGesturesAndRadial(void)
     CHECK_EQ(aux.Data[1], 0U);
     CHECK_EQ(aux.Data[2], 0U);
 
-    /* M80p 0x05 emits Win+F19 press + release. */
-    st.BleModel = UKE_PEN_MODEL_M80P;
-    body1[0] = 0x05U;
-    CHECK_EQ(UkePenBleAccept(&st, UKE_PEN_BLE_ID_BODY, body1, 1U, MS(5090)), 1);
-    CHECK_EQ(UkePenAuxPop(&st, &aux), 1);
-    CHECK_EQ(aux.Data[1], 0x08U);
-    CHECK_EQ(aux.Data[2], 0x6EU);
-    CHECK_EQ(UkePenAuxPop(&st, &aux), 1);
-    CHECK_EQ(aux.Data[2], 0U);
+    CHECK_EQ(st.AuxCount, 0U);
 }
 
-static void CheckShortcut(UKE_PEN_STATE *st, uke_u8 key)
+static void TestMap(void)
 {
-    UKE_PEN_AUX_REPORT aux;
-    CHECK_EQ(UkePenAuxPop(st, &aux), 1);
-    CHECK_EQ(aux.Len, 3U);
-    CHECK_EQ(aux.Data[0], 2U);
-    CHECK_EQ(aux.Data[1], 8U);
-    CHECK_EQ(aux.Data[2], key);
-    CHECK_EQ(UkePenAuxPop(st, &aux), 1);
-    CHECK_EQ(aux.Data[0], 2U);
-    CHECK_EQ(aux.Data[1], 0U);
-    CHECK_EQ(aux.Data[2], 0U);
-    CHECK_EQ(st->AuxCount, 0U);
+    UKE_PEN_STATE s;
+    UKE_BUTTON_RUNTIME r = {0};
+    UKE_BUTTON_MAP m = {sizeof(m), 1, 0, 0, 300, 500, 30};
+    UKE_PEN_AUX_REPORT a;
+    UKE_BINDING keys[] = {{110, UkeClick, UkeKeyboard, 9, 110},
+                          {110, UkeDouble, UkeConsumer, 0, 233},
+                          {110, UkeHold, UkeNotify, 0, 77}};
+    UkePenReset(&s);
+    CHECK(UkeMapValid(&m));
+    UkeMapStep(&s,&m,&r,110,MS(1));
+    UkeMapStep(&s,&m,&r,0,MS(2));
+    CHECK_EQ(s.AuxCount,0U);
+    memcpy(m.Entries,keys,sizeof(keys));
+    m.Count = 3;
+    CHECK(UkeMapValid(&m));
+    m.Count = 33;
+    CHECK(!UkeMapValid(&m));
+    m.Count = 3;
+    m.Entries[1].Trigger = UkeClick;
+    CHECK(!UkeMapValid(&m));
+    m.Entries[1].Trigger = UkeDouble;
+    UkeMapStep(&s,&m,&r,110,MS(100));
+    UkeMapStep(&s,&m,&r,110,MS(120));
+    UkeMapStep(&s,&m,&r,0,MS(150));
+    CHECK_EQ(s.AuxCount,0U);
+    UkeMapStep(&s,&m,&r,-1,MS(451));
+    CHECK(UkePenAuxPop(&s,&a));
+    CHECK_EQ(a.Data[0],2U);
+    CHECK_EQ(a.Data[1],9U);
+    CHECK_EQ(a.Data[2],110U);
+    CHECK(UkePenAuxPop(&s,&a));
+    CHECK_EQ(a.Data[1] | a.Data[2],0);
+    UkeMapStep(&s,&m,&r,110,MS(500));
+    UkeMapStep(&s,&m,&r,0,MS(560));
+    UkeMapStep(&s,&m,&r,110,MS(600));
+    UkeMapStep(&s,&m,&r,0,MS(650));
+    CHECK(UkePenAuxPop(&s,&a));
+    CHECK_EQ(a.Data[0],7U);
+    CHECK_EQ(a.Data[1],233U);
+    CHECK(UkePenAuxPop(&s,&a));
+    CHECK_EQ(a.Data[1],0U);
+    UkeMapStep(&s,&m,&r,110,MS(800));
+    UkeMapStep(&s,&m,&r,-1,MS(1300));
+    UkeMapStep(&s,&m,&r,0,MS(1400));
+    CHECK_EQ(r.Count,1U);
+    CHECK_EQ(r.Events[0],77U);
+    CHECK_EQ(s.AuxCount,0U);
+    m.Count = 1;
+    m.Entries[0].Usage = 0;
+    CHECK(!UkeMapValid(&m));
+    m.Entries[0].Usage = 29;
+    m.Entries[0].Modifiers = 1;
+    CHECK(UkeMapValid(&m));
+    UkeMapStep(&s,&m,&r,110,MS(1500));
+    UkeMapStep(&s,&m,&r,0,MS(1510));
+    UkeMapStep(&s,&m,&r,110,MS(1515));
+    UkeMapStep(&s,&m,&r,0,MS(1520));
+    CHECK_EQ(s.AuxCount,2U);
+    CHECK(UkePenAuxPop(&s,&a));
+    CHECK_EQ(a.Data[1],1U);
+    CHECK_EQ(a.Data[2],29U);
+    CHECK(UkePenAuxPop(&s,&a));
+    CHECK_EQ(a.Data[1] | a.Data[2],0);
+    UkeMapStep(&s,&m,&r,110,MS(1600));
+    UkeMapStep(&s,&m,&r,-1,MS(6700));
+    UkeMapStep(&s,&m,&r,0,MS(6800));
+    CHECK_EQ(s.AuxCount,0U);
 }
 
 static void TestP81cSideButtons(void)
@@ -1110,13 +1159,13 @@ static void TestP81cSideButtons(void)
     CHECK_EQ(st.AuxCount, 0U);
     st.BleModel = UKE_PEN_MODEL_M80P;
     CHECK_EQ(UkePenBleAccept(&st, 2, &squeeze, 1, MS(8000)), 1);
-    CheckShortcut(&st, 0x6EU);
+    CHECK_EQ(st.AuxCount, 0U);
     CHECK_EQ(UkePenBleAccept(&st, 2, &release, 1, MS(8100)), 1);
     CHECK_EQ(UkePenBleAccept(&st, 2, &pageUp, 1, MS(8200)), 1);
-    CheckShortcut(&st, 0x6FU);
+    CHECK_EQ(st.AuxCount, 0U);
     CHECK_EQ(UkePenBleAccept(&st, 2, &release, 1, MS(8300)), 1);
     CHECK_EQ(UkePenBleAccept(&st, 2, &pageDown, 1, MS(8400)), 1);
-    CheckShortcut(&st, 0x6DU);
+    CHECK_EQ(st.AuxCount, 0U);
 }
 
 static void TestHapticsProtocolAndQueue(void)
@@ -1286,6 +1335,7 @@ int main(int argc, char **argv)
     TestAndroidReport5FifoAndTransitions();
     TestNativeStrokeContinuity();
     TestNativeGesturesAndRadial();
+    TestMap();
     TestP81cSideButtons();
     TestHapticsProtocolAndQueue();
     TestMotionTwistAndBattery();
