@@ -7,7 +7,7 @@
 
 ## M80p button mapping (1.0.0.16)
 
-UkePadHub supplies the complete map. A clean installation has no M80p shortcuts until a map is applied.
+M80p shortcuts require the new [UkePadHub WinUI 3 console](https://github.com/yangyishuo1124/uke-pad-hub) with mapping protocol v1. Apply the complete map there after installing both drivers. A clean installation has no M80p shortcuts until a map is applied.
 Do not run an older radio helper alongside this driver. The separate HID filter still transports BLE reports.
 The Pro gesture path is independent.
 
