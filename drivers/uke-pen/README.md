@@ -66,3 +66,11 @@ Integrated stylus HID driver combining Novatek panel hand frames and BLE pressur
 ## 中文摘要
 
 集成手写笔 HID 驱动，融合 Novatek 触控面板手笔帧与 BLE 压感上报。
+
+### Standard pen mouse gate (uke_pen_hidfix 1.0.0.10)
+
+The M80p mouse collection uses relative input report 1. The filter preserves the report ID
+and returns a neutral payload by default. A short-lived global event owned by UkePadHub
+permits motion while the radio helper streams pointer data. A passive work item refreshes
+the cached permission at most every 50 ms. It expires after 150 ms without refresh.
+Pro reports, keyboard reports and pressure forwarding are independent of this gate.

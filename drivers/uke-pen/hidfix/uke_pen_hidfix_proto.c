@@ -91,6 +91,15 @@ uke_u8 UkeHidFixDetectModelFromHwId(const uke_u16 *utf16Str, uke_u32 wcharLen)
     return UKE_PEN_MODEL_DEFAULT;
 }
 
+/* A neutral relative mouse report keeps the HID read pipeline running. */
+int UkeHidFixGateMouse(uke_u8 model, uke_u8 *buf, uke_u32 length, int active)
+{
+    uke_u32 i;
+    if (model != UKE_PEN_MODEL_M80P || !buf || length < 2 || buf[0] != 1) return 0;
+    if (!active) for (i = 1; i < length; ++i) buf[i] = 0;
+    return 1;
+}
+
 void UkeHidFixClassifyReadReport(
     uke_u8 model,
     const uke_u8 *buf,

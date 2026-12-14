@@ -53,6 +53,8 @@ int UkeHidFixPatchReportMap(uke_u8 *buf, uke_u32 len);
 uke_u8 UkeHidFixDetectModelFromHwId(const uke_u16 *utf16Str, uke_u32 wcharLen);
 
 /* Classifies an incoming BLE HID Input Report (Report ID in buf[0]). */
+int UkeHidFixGateMouse(uke_u8 model, uke_u8 *buf, uke_u32 length, int active);
+
 void UkeHidFixClassifyReadReport(
     uke_u8 model,
     const uke_u8 *buf,
