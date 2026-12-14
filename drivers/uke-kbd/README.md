@@ -55,3 +55,11 @@ Nanosic Pogo keyboard/touchpad VHF driver.
 ## 中文摘要
 
 Nanosic Pogo 键盘/触控板 VHF 驱动。
+
+### Local 1.0.0.34 replug test (2026-12-14)
+
+After an explicit Pogo disconnect, the existing 250 ms timer schedules a serialized
+status request every ~500 ms for 10 s, then every ~3 s while detached. A connected
+report stops polling. Probes are suspended outside D0 and when folded. ReplugQueries
+counts requests, ReplugReplies counts Pogo reports in immediate probe reads only,
+and ReplugErrors counts failed transfers. Hardware validation pending.

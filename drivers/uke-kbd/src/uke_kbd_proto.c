@@ -1404,3 +1404,12 @@ int UkeKbdFilterBacklightCombo(
     }
     return stripped;
 }
+
+/* Interrupt time in 100 ns units. Repeated detached reports must not restart the fast window. */
+int UkeKbdReplugDue(uke_u64 now, uke_u64 start, uke_u64 last, int ready, int connected, int folded)
+{
+    if (!ready || connected || folded || !start || now < start) return 0;
+    if (last < start) last = start;
+    if (now < last) return 0;
+    return now - last >= (now - start <= 100000000ULL ? 5000000ULL : 30000000ULL);
+}
