@@ -70,7 +70,7 @@ Integrated stylus HID driver combining Novatek panel hand frames and BLE pressur
 ### Standard pen mouse gate (uke_pen_hidfix 1.0.0.10)
 
 The M80p mouse collection uses relative input report 1. The filter preserves the report ID
-and returns a neutral payload by default. A short-lived global event owned by Pad 7
+and returns a neutral payload by default. A short-lived global event owned by the console
 permits motion while the radio helper streams pointer data. A passive work item refreshes
 the cached permission at most every 50 ms. It expires after 150 ms without refresh.
 Pro reports, keyboard reports and pressure forwarding are independent of this gate.
