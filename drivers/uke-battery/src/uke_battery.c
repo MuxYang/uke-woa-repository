@@ -492,6 +492,13 @@ static VOID UkeBattPublishPenDockSnapshot(
             (void)ZwSetValueKey(liveKey, &uVal, 0, REG_DWORD, &txV, (ULONG)sizeof(txV));
             RtlInitUnicodeString(&uVal, L"PenTxCurrent");
             (void)ZwSetValueKey(liveKey, &uVal, 0, REG_DWORD, &txI, (ULONG)sizeof(txI));
+            RtlInitUnicodeString(&uVal, L"PenPlaceErr");
+            if (PenData != NULL && PenData->PenPlaceErrValid != 0U) {
+                ULONG rawPlaceErr = (ULONG)PenData->PenPlaceErr;
+                (void)ZwSetValueKey(liveKey, &uVal, 0, REG_DWORD, &rawPlaceErr, (ULONG)sizeof(rawPlaceErr));
+            } else {
+                (void)ZwDeleteValueKey(liveKey, &uVal);
+            }
             ZwClose(liveKey);
         }
         ZwClose(paramsKey);
@@ -1536,6 +1543,7 @@ static VOID UkeBattPollExtended(_Inout_ UKE_BATT_CTX *Ctx)
     }
     Ctx->PmicData.PenValidMask = 0U;
     Ctx->PmicData.PenTxValidMask = 0U;
+    Ctx->PmicData.PenPlaceErrValid = 0U;
     Ctx->PmicData.PenCharging = 0U;
     for (i = 0U; i < ARRAYSIZE(penProps) && UkeBattCanUseAdsp(Ctx) &&
          UkeBattMsRemaining(deadline) != 0U; ++i) {
@@ -1551,6 +1559,20 @@ static VOID UkeBattPollExtended(_Inout_ UKE_BATT_CTX *Ctx)
         }
     }
     Ctx->PmicData.PenCharging = (uke_u8)UkePmicIsPenCharging(&Ctx->PmicData);
+    /* Independently sample placement error, including when both Hall inputs
+     * indicate off-dock. Retain the original round deadline and no retries. */
+    if (UkeBattCanUseAdsp(Ctx) && UkeBattMsRemaining(deadline) != 0U) {
+        ULONGLONG placeDeadline = UkeBattNowMs() + 80U;
+        if (placeDeadline > deadline) {
+            placeDeadline = deadline;
+        }
+        if (NT_SUCCESS(UkeBattQueryPmicGlinkProp(Ctx, UKE_PMIC_OP_XM_GET,
+                       UKE_PMIC_XM_PROP_PEN_PLACE_ERR, &value, placeDeadline)) &&
+            gen == Ctx->SocCache.GlinkGen) {
+            Ctx->PmicData.PenPlaceErr = value;
+            Ctx->PmicData.PenPlaceErrValid = 1U;
+        }
+    }
     for (i = 0U; i < ARRAYSIZE(kProps) && UkeBattCanUseAdsp(Ctx) &&
          UkeBattMsRemaining(deadline) != 0U; ++i) {
         ULONG next = Ctx->NextExtProperty;

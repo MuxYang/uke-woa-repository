@@ -157,6 +157,7 @@ extern "C" {
 #define UKE_PMIC_XM_PROP_PEN_HALL3          0x64U   /* 0/1 (attached = 0) */
 #define UKE_PMIC_XM_PROP_PEN_HALL4          0x65U   /* 0/1 (attached = 1) */
 #define UKE_PMIC_XM_PROP_PEN_TX_STATE       0x6AU   /* 0=off, 201=active wireless TX */
+#define UKE_PMIC_XM_PROP_PEN_PLACE_ERR      0x6BU   /* raw placement error, Xiaomi uke-v-oss */
 #define UKE_PMIC_PEN_TX_STATE_CHARGING      201U
 
 #define UKE_PEN_VALID_MAC_LO                0x01U
@@ -335,6 +336,8 @@ typedef struct _UKE_PMIC_BATT_DATA {
     uke_u32 PenTxState;
     uke_u8  PenCharging;
     uke_u32 PenTxValidMask;
+    uke_i32 PenPlaceErr;
+    uke_u8  PenPlaceErrValid;
 } UKE_PMIC_BATT_DATA;
 
 /* Exact 48-byte REG_BINARY written atomically to Parameters\PenDockLive\PenDockSnapshot. */
