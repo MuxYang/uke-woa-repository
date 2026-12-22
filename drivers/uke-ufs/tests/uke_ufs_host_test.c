@@ -149,6 +149,77 @@ static void test_recovery_policy(void) {
     }
 }
 
+static void test_timeout_escalation(void) {
+    const uint32_t ready = UFS_HCS_DP | UFS_HCS_UTRLRDY;
+    const uint32_t ie = UFS_IE_RUNTIME_MASK;
+    const uint32_t active = (1u << 30) | 1u;
+    uint32_t bit;
+
+    CHECK(!UkeUfsShouldEscalateReset(ready, 0u, ie, 1u, active, active, 0u));
+    CHECK(!UkeUfsShouldEscalateReset(ready | UFS_HCS_UTMRLRDY | UFS_HCS_UCRDY,
+                                     UFS_IS_UTMRCS | UFS_IS_UCCS, ie, 3u, 0u, 0u, 0u));
+    CHECK(UkeUfsShouldEscalateReset(ready, 0u, ie, 0u, active, active, 0u));
+    CHECK(UkeUfsShouldEscalateReset(ready, 0u, ie, 2u, active, active, 0u));
+    CHECK(UkeUfsShouldEscalateReset(UFS_HCS_DP, 0u, ie, 1u, active, active, 0u));
+    CHECK(UkeUfsShouldEscalateReset(UFS_HCS_UTRLRDY, 0u, ie, 1u, active, active, 0u));
+    CHECK(UkeUfsShouldEscalateReset(ready, 0u, 0u, 1u, active, active, 0u));
+    for (bit = 1u; bit != 0u; bit <<= 1u) {
+        CHECK(UkeUfsShouldEscalateReset(ready, bit, ie, 1u, active, active, 0u) == ((ie & bit) != 0u));
+        CHECK(UkeUfsShouldEscalateReset(ready, 0u, ie ^ bit, 1u, active, active, 0u));
+        CHECK(UkeUfsTransferListHealthy(ready, bit, ie, 1u) ==
+              ((bit & (UFS_IS_FATAL_ERRORS | UFS_IS_UTPES | UFS_IS_UE)) == 0u));
+    }
+    CHECK(!UkeUfsShouldEscalateReset(ready, 0u, ie, 1u, active, active | (1u << 31), 0u));
+    CHECK(UkeUfsShouldEscalateReset(ready, 0u, ie, 1u, active, 1u, 0u));
+    CHECK(UkeUfsShouldEscalateReset(ready, 0u, ie, 1u, active, 0u, 0u));
+    CHECK(UkeUfsShouldEscalateReset(ready, 0u, ie, 1u, active, active, 1u));
+    CHECK(UkeUfsShouldEscalateReset(ready, 0u, ie, 1u, 0u, 0u, 1u));
+    CHECK(UkeUfsShouldEscalateReset(ready, 0u, ie, 1u, 0u, 0u, UINT32_MAX));
+}
+
+static void test_timeout_ahit_fallback(void) {
+    uint8_t disabled = 0u;
+    uint64_t errors = 0u;
+    uint32_t attempt;
+
+    CHECK(UFS_AHIT_DEFAULT_MS == 150u);
+    UkeUfsLatchAhitFallback(0u, &disabled, &errors);
+    CHECK(!disabled && errors == 0u);
+    CHECK(UkeUfsRuntimeAhit(UFS_CAP_AH8, UFS_AHIT_DEFAULT_MS, 0u, disabled) == ((3u << 10) | 150u));
+
+    UkeUfsLatchAhitFallback(1u, &disabled, &errors);
+    CHECK(disabled && errors == 1u);
+    UkeUfsLatchAhitFallback(0u, &disabled, &errors);
+    UkeUfsLatchAhitFallback(1u, &disabled, &errors);
+    CHECK(disabled && errors == 1u);
+    for (attempt = 1u; attempt <= UFS_RECOVERY_ATTEMPTS; ++attempt) {
+        UKE_UFS_RECOVERY_STEP step = UkeUfsRecoveryStep(attempt, 0u, disabled);
+        CHECK(step.DisableAhit && step.SkipHsInit == (attempt == UFS_RECOVERY_ATTEMPTS));
+        CHECK(UkeUfsRuntimeAhit(UFS_CAP_AH8, UFS_AHIT_DEFAULT_MS, 0u, step.DisableAhit) == 0u);
+    }
+}
+
+static void test_runtime_diag_v2_layout(void) {
+    CHECK(UKE_UFS_DIAG_MAGIC == 0x30474455u && UKE_UFS_DIAG_VERSION == 2u);
+    CHECK(sizeof(UKE_UFS_RUNTIME_DIAG) == 256u);
+    CHECK(_Alignof(UKE_UFS_RUNTIME_DIAG) == 8u);
+    CHECK(offsetof(UKE_UFS_RUNTIME_DIAG, Magic) == 0u);
+    CHECK(offsetof(UKE_UFS_RUNTIME_DIAG, ActiveSlotMask) == 36u);
+    CHECK(offsetof(UKE_UFS_RUNTIME_DIAG, CurrentUtrldbr) == 56u);
+    CHECK(offsetof(UKE_UFS_RUNTIME_DIAG, SubmitCount) == 64u);
+    CHECK(offsetof(UKE_UFS_RUNTIME_DIAG, AhitErrorCount) == 176u);
+    CHECK(offsetof(UKE_UFS_RUNTIME_DIAG, LastFatalIs) == 184u);
+    CHECK(offsetof(UKE_UFS_RUNTIME_DIAG, LastFatalDbr) == 212u);
+    CHECK(offsetof(UKE_UFS_RUNTIME_DIAG, TimeoutEscalationCount) == 216u);
+    CHECK(offsetof(UKE_UFS_RUNTIME_DIAG, MissedIrqCount) == 224u);
+    CHECK(offsetof(UKE_UFS_RUNTIME_DIAG, LastTimeoutHcs) == 232u);
+    CHECK(offsetof(UKE_UFS_RUNTIME_DIAG, LastTimeoutIs) == 236u);
+    CHECK(offsetof(UKE_UFS_RUNTIME_DIAG, LastTimeoutIe) == 240u);
+    CHECK(offsetof(UKE_UFS_RUNTIME_DIAG, LastTimeoutUtrlrsr) == 244u);
+    CHECK(offsetof(UKE_UFS_RUNTIME_DIAG, LastTimeoutDbr) == 248u);
+    CHECK(offsetof(UKE_UFS_RUNTIME_DIAG, LastTimeoutActiveMask) == 252u);
+}
+
 static void test_reset_capture(void) {
     uint32_t tokens[UFS_MAX_TRD_SLOTS];
     void* slots[UFS_MAX_TRD_SLOTS] = {0};
@@ -656,12 +727,11 @@ int main(void) {
     test_runtime_errors();
     test_sense_bounds();
     test_recovery_policy();
+    test_timeout_escalation();
+    test_timeout_ahit_fallback();
+    test_runtime_diag_v2_layout();
     test_reset_capture();
-    CHECK(sizeof(UKE_UFS_RUNTIME_DIAG) == 216u);
     CHECK((UFS_IS_DUMP_MASK & UFS_IS_UE) == 0u);
-    CHECK(offsetof(UKE_UFS_RUNTIME_DIAG, SubmitCount) == 64u);
-    CHECK(offsetof(UKE_UFS_RUNTIME_DIAG, LastFatalIs) == 184u);
-    CHECK(UKE_UFS_DIAG_MAGIC == 0x30474455u && UKE_UFS_DIAG_VERSION == 1u);
     printf("UKE_UFS_HOST_TEST=PASS (%u assertions passed)\n", checks);
     return 0;
 }

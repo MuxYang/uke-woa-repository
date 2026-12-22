@@ -8,7 +8,7 @@
 #define UKE_UFS_DIAG_SIGNATURE "UKEDIAG0"
 #define UKE_UFS_DIAG_CTL_READ  1u
 #define UKE_UFS_DIAG_MAGIC     0x30474455u /* 'UDG0' */
-#define UKE_UFS_DIAG_VERSION   1u
+#define UKE_UFS_DIAG_VERSION   2u
 
 typedef struct _UKE_UFS_RUNTIME_DIAG {
     uint32_t Magic;
@@ -52,4 +52,13 @@ typedef struct _UKE_UFS_RUNTIME_DIAG {
     uint32_t LastUecdme;
     uint32_t LastFatalHcs;
     uint32_t LastFatalDbr;
+
+    uint64_t TimeoutEscalationCount;
+    uint64_t MissedIrqCount;
+    uint32_t LastTimeoutHcs;
+    uint32_t LastTimeoutIs;
+    uint32_t LastTimeoutIe;
+    uint32_t LastTimeoutUtrlrsr;
+    uint32_t LastTimeoutDbr;
+    uint32_t LastTimeoutActiveMask;
 } UKE_UFS_RUNTIME_DIAG;

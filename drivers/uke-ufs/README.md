@@ -21,11 +21,32 @@ Reset tries the configured gear, retries with AHIT off, then skips HS negotiatio
 for one PWM attempt. A fatal event with AHIT armed disables it for the boot.
 
 In normal mode, send `SRB_IO_CONTROL` with signature `UKEDIAG0`, control code
-`1`, standard header size and at least 216 payload bytes. The read-only
-[`UDG0` v1 snapshot](src/uke_ufs_diag.h) contains live state, five non-destructive
-register reads, 64-bit counters and the last fatal snapshot. The existing
-`KUFS` v2 registry record remains 128 bytes. Offline tests cover the recovery
-policy and codec. Pad 7 fault injection and S4 cycles require hardware.
+`1`, standard header size and at least 256 payload bytes. The read-only
+[`UDG0` v2 snapshot](src/uke_ufs_diag.h) contains live state, five non-destructive
+register reads, 64-bit counters, the last fatal snapshot, and timeout/missed-IRQ
+observability. The existing `KUFS` v2 registry record remains 128 bytes. Offline
+tests cover the recovery policy, timeout escalation predicate, AHIT fallback, and
+codec. Pad 7 fault injection and S4 cycles require hardware.
+
+## v1.0.0.14
+
+Timeout-driven logical-unit resets now snapshot HCS, IS, IE, UTRLRSR, UTRLDBR
+and the software active-slot mask before task management. A reset escalates to a
+full controller recovery when the run state, interrupt mask, completion/error
+status, doorbell ownership, or prior timeout history is unhealthy. A normal ISR
+completion clears the consecutive-timeout streak, while reset and abort slot
+draining leave it sticky so a second timeout cannot return success after a missed
+completion.
+
+AHIT remains enabled at the 150 ms default for healthy Modern Standby power. Any
+timeout or requested bus reset that finds AHIT armed latches the fallback off and
+records the event before recovery, so the first recovery attempt uses `AHIT=0`.
+This addresses the 2026-12-18 Pad 7 `0x154` incident, where nine successful
+`RESET_LOGICAL_UNIT` responses over 4.5 minutes delayed a controller reset while
+`MemCompression` encountered `STATUS_IN_PAGE_ERROR` / `STATUS_IO_DEVICE_ERROR`.
+`StorPortInitializePoFxPower` remains a runtime-power assessment and roadmap
+item. It is not enabled until controller idle, AHIT fallback, and dump recovery
+telemetry are proven across S0/S3/S4 and Modern Standby cycles.
 
 ## Earlier verification
 
