@@ -768,6 +768,53 @@ static int TestStartupDiagnostics(void)
     return asserts;
 }
 
+static int TestLeAdvTxPowerProbe(void)
+{
+    uke_bt_u8 wire[16];
+    uke_bt_u32 n;
+    uke_bt_u8 status = 0xFFU;
+    uke_bt_s32 dbm = 0;
+    const uke_bt_u8 okPos[] = { 0x0E, 0x05, 0x01, 0x07, 0x20, 0x00, 0x04 };
+    const uke_bt_u8 okNeg[] = { 0x0E, 0x05, 0x01, 0x07, 0x20, 0x00, 0xF4 }; /* -12 dBm */
+    const uke_bt_u8 disallowed[] = { 0x0E, 0x04, 0x01, 0x07, 0x20, 0x0C };
+    const uke_bt_u8 disallowed5[] = { 0x0E, 0x05, 0x01, 0x07, 0x20, 0x0C, 0x00 };
+    const uke_bt_u8 badStatus[] = { 0x0E, 0x05, 0x01, 0x07, 0x20, 0x01, 0x00 };
+    const uke_bt_u8 badRange[] = { 0x0E, 0x05, 0x01, 0x07, 0x20, 0x00, 0x7F };
+    const uke_bt_u8 shortOk[] = { 0x0E, 0x04, 0x01, 0x07, 0x20, 0x00 };
+    const uke_bt_u8 cmdStatusDisallowed[] = { 0x0F, 0x04, 0x0C, 0x01, 0x07, 0x20 };
+    const uke_bt_u8 cmdStatusOther[] = { 0x0F, 0x04, 0x0C, 0x01, 0x03, 0x0C };
+    const uke_bt_u8 otherEvt[] = { 0x0E, 0x04, 0x01, 0x6D, 0x0C, 0x00 };
+    int asserts = 0;
+
+    n = UkeBtBuildWriteLeHostCmd(1U, 0U, wire, sizeof(wire));
+    assert(n == 6U && wire[0] == 0x01U && wire[1] == 0x6DU && wire[2] == 0x0CU &&
+           wire[3] == 2U && wire[4] == 1U && wire[5] == 0U); asserts++;
+    n = UkeBtBuildLeReadAdvTxPowerCmd(wire, sizeof(wire));
+    assert(n == 4U && wire[0] == 0x01U && wire[1] == 0x07U && wire[2] == 0x20U && wire[3] == 0U); asserts++;
+    assert(UkeBtIsAdvTxPowerCmd(wire + 1U, n - 1U) == 1); asserts++;
+    assert(UkeBtIsAdvTxPowerCmd(wire + 1U, 2U) == 0); asserts++;
+
+    assert(UkeBtParseLeAdvTxPower(okPos, sizeof(okPos), &status, &dbm) == 1 && status == 0U && dbm == 4); asserts++;
+    assert(UkeBtParseLeAdvTxPower(okNeg, sizeof(okNeg), &status, &dbm) == 1 && status == 0U && dbm == -12); asserts++;
+    assert(UkeBtParseLeAdvTxPower(disallowed, sizeof(disallowed), &status, &dbm) == 0 && status == 0x0CU); asserts++;
+    assert(UkeBtParseLeAdvTxPower(disallowed5, sizeof(disallowed5), &status, &dbm) == 0 && status == 0x0CU); asserts++;
+    assert(UkeBtParseLeAdvTxPower(badStatus, sizeof(badStatus), &status, &dbm) == 0 && status == 0x01U); asserts++;
+    assert(UkeBtParseLeAdvTxPower(badRange, sizeof(badRange), &status, &dbm) == 0 && status == 0U); asserts++;
+    assert(UkeBtParseLeAdvTxPower(shortOk, sizeof(shortOk), &status, &dbm) == 0 && status == 0U); asserts++;
+    assert(UkeBtParseLeAdvTxPower(cmdStatusDisallowed, sizeof(cmdStatusDisallowed), &status, &dbm) == 0 && status == 0x0CU); asserts++;
+
+    assert(UkeBtCheckAdvTxPowerReply(otherEvt, sizeof(otherEvt), 3U, &status) == UkeBtAdvTxPwrPass); asserts++;
+    assert(UkeBtCheckAdvTxPowerReply(cmdStatusOther, sizeof(cmdStatusOther), 3U, &status) == UkeBtAdvTxPwrPass); asserts++;
+    assert(UkeBtCheckAdvTxPowerReply(okPos, sizeof(okPos), 3U, &status) == UkeBtAdvTxPwrDeliver && status == 0U); asserts++;
+    assert(UkeBtCheckAdvTxPowerReply(disallowed, sizeof(disallowed), 3U, &status) == UkeBtAdvTxPwrRetry && status == 0x0CU); asserts++;
+    assert(UkeBtCheckAdvTxPowerReply(disallowed5, sizeof(disallowed5), 1U, &status) == UkeBtAdvTxPwrRetry && status == 0x0CU); asserts++;
+    assert(UkeBtCheckAdvTxPowerReply(disallowed, sizeof(disallowed), 0U, &status) == UkeBtAdvTxPwrDeliver && status == 0x0CU); asserts++;
+    assert(UkeBtCheckAdvTxPowerReply(badStatus, sizeof(badStatus), 3U, &status) == UkeBtAdvTxPwrDeliver && status == 0x01U); asserts++;
+    assert(UkeBtCheckAdvTxPowerReply(cmdStatusDisallowed, sizeof(cmdStatusDisallowed), 2U, &status) == UkeBtAdvTxPwrRetry && status == 0x0CU); asserts++;
+    assert(UkeBtCheckAdvTxPowerReply(cmdStatusDisallowed, sizeof(cmdStatusDisallowed), 0U, &status) == UkeBtAdvTxPwrDeliver && status == 0x0CU); asserts++;
+    return asserts;
+}
+
 #include "../../common/tier1_proto/uke_rail_group.h"
 
 typedef struct {
@@ -947,6 +994,7 @@ int main(void)
     asserts += TestD0Recovery();
     asserts += TestInitReplies();
     asserts += TestStartupDiagnostics();
+    asserts += TestLeAdvTxPowerProbe();
     printf("UKE_BT_HOST_TEST=PASS (%d assertions passed)\n", asserts);
     return 0;
 }

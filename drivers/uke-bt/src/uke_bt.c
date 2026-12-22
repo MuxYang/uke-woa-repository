@@ -130,11 +130,26 @@ typedef struct _UKE_BT_CTX {
     UCHAR             SyncEvtBuf[2U + MAXUCHAR];
     ULONG             SyncEvtLen;
 
+    /* Transient 0x2007 (LE Read Adv Tx Power) retry state; owned by TxLock. */
+    BOOLEAN                  AdvTxPwrIntercept;
+    UKE_BT_ADV_TX_PWR_ACTION AdvTxPwrResult;
+    UCHAR                    AdvTxPwrStatus;
+    ULONG                    AdvTxPwrRetriesLeft;
+    UCHAR                    AdvTxPwrEvtBuf[2U + MAXUCHAR];
+    ULONG                    AdvTxPwrEvtLen;
+
     /* Startup records belong to the current D0 entry. Runtime owner: TxLock. */
     UKE_BT_STARTUP    Startup;
     ULONG             PublishedRecords;
     ULONG             InitAttempts;
     ULONG             UnmatchedReplies;
+    ULONG             LeTxPwrProbeSt;
+    ULONG             LeTxPwrProbeRetries;
+    ULONG             LeTxPwrDbm;
+    ULONG             LeTxPwrCmdFirstSt;
+    ULONG             LeTxPwrCmdRetries;
+    ULONG             LeTxPwrCmdFinalSt;
+    BOOLEAN           LeTxPwrCmdSeen;
 
     /* Telemetry */
     ULONG             InitStep;
@@ -1111,16 +1126,35 @@ static void UkeBtOnH4Packet(void *Context, uke_bt_u8 PktType, const uke_bt_u8 *P
         if (PktType == UKE_BT_H4_EVT && ctx->SyncOpcode != 0U &&
             ctx->SyncReply == UkeBtReplyPending) {
             ctx->SyncReply = UkeBtMatchReply(ctx->SyncOpcode, ctx->SyncEdlCommand, Payload, PayloadLen);
-            if (ctx->SyncReply == UkeBtReplySuccess) {
+            if (ctx->SyncReply == UkeBtReplySuccess || ctx->SyncReply == UkeBtReplyRejected) {
                 /* H4 event length is one octet, plus the two header octets. */
                 NT_ASSERT(PayloadLen <= sizeof(ctx->SyncEvtBuf));
-                RtlCopyMemory(ctx->SyncEvtBuf, Payload, PayloadLen);
-                ctx->SyncEvtLen = PayloadLen;
+                if (PayloadLen <= sizeof(ctx->SyncEvtBuf)) {
+                    RtlCopyMemory(ctx->SyncEvtBuf, Payload, PayloadLen);
+                    ctx->SyncEvtLen = PayloadLen;
+                }
             } else if (ctx->SyncReply == UkeBtReplyPending) {
                 ++ctx->UnmatchedReplies;
             }
         }
         return;
+    }
+
+    if (ctx->AdvTxPwrIntercept && PktType == UKE_BT_H4_EVT &&
+        ctx->AdvTxPwrResult == UkeBtAdvTxPwrPass) {
+        UCHAR advSt = 0xFFU;
+        UKE_BT_ADV_TX_PWR_ACTION action = UkeBtCheckAdvTxPowerReply(
+            Payload, PayloadLen, ctx->AdvTxPwrRetriesLeft, &advSt);
+        if (action != UkeBtAdvTxPwrPass) {
+            NT_ASSERT(PayloadLen <= sizeof(ctx->AdvTxPwrEvtBuf));
+            if (PayloadLen <= sizeof(ctx->AdvTxPwrEvtBuf)) {
+                RtlCopyMemory(ctx->AdvTxPwrEvtBuf, Payload, PayloadLen);
+                ctx->AdvTxPwrEvtLen = PayloadLen;
+                ctx->AdvTxPwrStatus = advSt;
+                ctx->AdvTxPwrResult = action;
+                return;
+            }
+        }
     }
 
     if (PktType == UKE_BT_H4_EVT) {
@@ -1732,6 +1766,69 @@ static NTSTATUS UkeBtInitializeRadio(_In_ PUKE_BT_CTX Ctx)
         return STATUS_DEVICE_PROTOCOL_ERROR;
     }
 
+    /* Probe the exact LE capability transition BthMini depends on
+     * (Write LE Host Support -> LE Read Advertising Physical Channel Tx Power).
+     * WCN6750 intermittently rejects 0x2007 with Command Disallowed (0x0C); retry
+     * briefly in-place, and fail into a BT_EN reset if it stays rejected. */
+    wlen = UkeBtBuildWriteLeHostCmd(1U, 0U, wire, sizeof(wire));
+    st = UkeBtSendCmdWaitEvt(Ctx, wire, wlen, 1000U);
+    if (!NT_SUCCESS(st)) {
+        return st;
+    }
+    {
+        ULONG attempt;
+        uke_bt_u8 hciSt = 0xFFU;
+        uke_bt_s32 dbm = 0;
+
+        Ctx->LeTxPwrProbeSt = 0xFFFFFFFFU;
+        Ctx->LeTxPwrProbeRetries = 0U;
+        Ctx->LeTxPwrDbm = 0U;
+
+        wlen = UkeBtBuildLeReadAdvTxPowerCmd(wire, sizeof(wire));
+        for (attempt = 0U; attempt <= UKE_BT_LE_TX_PWR_PROBE_RETRIES; ++attempt) {
+            st = UkeBtSendCmdWaitEvt(Ctx, wire, wlen, 1000U);
+            if (st == STATUS_CANCELLED) {
+                return st;
+            }
+            if (NT_SUCCESS(st)) {
+                if (!UkeBtParseLeAdvTxPower(Ctx->SyncEvtBuf, Ctx->SyncEvtLen, &hciSt, &dbm)) {
+                    Ctx->LeTxPwrProbeSt = (ULONG)hciSt;
+                    UkeBtWriteParamDword(L"BtLeTxPwrProbeSt", Ctx->LeTxPwrProbeSt);
+                    UkeBtWriteParamDword(L"BtLeTxPwrProbeRetries", Ctx->LeTxPwrProbeRetries);
+                    return STATUS_DEVICE_PROTOCOL_ERROR;
+                }
+                Ctx->LeTxPwrProbeSt = 0U;
+                Ctx->LeTxPwrDbm = (ULONG)dbm;
+                break;
+            }
+            if (st == STATUS_DEVICE_PROTOCOL_ERROR) {
+                (void)UkeBtParseLeAdvTxPower(Ctx->SyncEvtBuf, Ctx->SyncEvtLen, &hciSt, NULL);
+                Ctx->LeTxPwrProbeSt = (ULONG)hciSt;
+                if (hciSt == UKE_BT_HCI_ERR_CMD_DISALLOWED &&
+                    attempt < UKE_BT_LE_TX_PWR_PROBE_RETRIES) {
+                    Ctx->LeTxPwrProbeRetries = attempt + 1U;
+                    if (!UkeBtSleepCancelableMs(Ctx, UKE_BT_LE_TX_PWR_RETRY_MS)) {
+                        return STATUS_CANCELLED;
+                    }
+                    continue;
+                }
+            }
+            UkeBtWriteParamDword(L"BtLeTxPwrProbeSt", Ctx->LeTxPwrProbeSt);
+            UkeBtWriteParamDword(L"BtLeTxPwrProbeRetries", Ctx->LeTxPwrProbeRetries);
+            return st;
+        }
+        UkeBtWriteParamDword(L"BtLeTxPwrProbeSt", Ctx->LeTxPwrProbeSt);
+        UkeBtWriteParamDword(L"BtLeTxPwrProbeRetries", Ctx->LeTxPwrProbeRetries);
+        UkeBtWriteParamDword(L"BtLeTxPwrDbm", Ctx->LeTxPwrDbm);
+    }
+
+    /* Restore default post-reset state before handing the controller to BthMini. */
+    wlen = UkeBtBuildHciResetCmd(wire, sizeof(wire));
+    st = UkeBtSendCmdWaitEvt(Ctx, wire, wlen, 1500U);
+    if (!NT_SUCCESS(st)) {
+        return st;
+    }
+
     Ctx->InitStep = 10U;
     Ctx->LastError = 0U;
     UkeBtWriteParamDword(L"BtInitStep", Ctx->InitStep);
@@ -1941,6 +2038,112 @@ static NTSTATUS UkeBtWaitForIbsWake(_In_ PUKE_BT_CTX Ctx)
     return STATUS_SUCCESS;
 }
 
+static BOOLEAN UkeBtSleepReadyMs(_In_ PUKE_BT_CTX Ctx, _In_ ULONG Millis)
+{
+    ULONG remain = Millis;
+    while (remain > 0U) {
+        ULONG step = (remain > 5U) ? 5U : remain;
+        if (!UkeBtReady(Ctx)) {
+            return FALSE;
+        }
+        (void)UkeBtUartDrainRx(Ctx);
+        UkeBtSleepMs(step);
+        remain -= step;
+    }
+    return UkeBtReady(Ctx);
+}
+
+/* Called under TxLock after attempt 0 of 0x2007 has already been transmitted.
+ * Only suppresses a transient Command Disallowed (0x0C) reply so the real
+ * controller can be re-queried; always delivers an authentic controller event. */
+static VOID UkeBtWaitAdvTxPowerLocked(
+    _In_ PUKE_BT_CTX Ctx,
+    _In_reads_(WireLen) const uke_bt_u8 *Wire,
+    _In_ ULONG WireLen
+)
+{
+    UCHAR savedBuf[2U + MAXUCHAR];
+    ULONG savedLen = 0U;
+    BOOLEAN haveSaved = FALSE;
+    BOOLEAN firstRecorded = FALSE;
+    UCHAR finalSt = 0xFFU;
+
+    for (;;) {
+        ULONGLONG deadline = KeQueryInterruptTime() + ((ULONGLONG)UKE_BT_LE_TX_PWR_WAIT_MS * 10000ULL);
+        while (UkeBtReady(Ctx)) {
+            (void)UkeBtUartDrainRx(Ctx);
+            if (Ctx->AdvTxPwrResult != UkeBtAdvTxPwrPass) {
+                break;
+            }
+            if (KeQueryInterruptTime() >= deadline) {
+                break;
+            }
+            UkeBtSleepMs(1U);
+        }
+
+        if (!UkeBtReady(Ctx)) {
+            goto Exit;
+        }
+
+        if (Ctx->AdvTxPwrResult == UkeBtAdvTxPwrPass) {
+            /* No reply arrived before the bounded wait ended. If we suppressed
+             * an earlier real 0x0C reply, deliver it now; otherwise disarm the
+             * filter so a late reply flows straight to BthMini. */
+            if (haveSaved) {
+                UkeBtRecordReply(&Ctx->Startup, savedBuf, savedLen);
+                UkeBtEnqueueRxPacket(Ctx, UKE_BT_H4_EVT, savedBuf, savedLen);
+                Ctx->LeTxPwrCmdFinalSt = (ULONG)finalSt;
+            }
+            goto Exit;
+        }
+
+        if (!firstRecorded) {
+            Ctx->LeTxPwrCmdFirstSt = (ULONG)Ctx->AdvTxPwrStatus;
+            Ctx->LeTxPwrCmdSeen = TRUE;
+            firstRecorded = TRUE;
+        }
+
+        if (Ctx->AdvTxPwrResult == UkeBtAdvTxPwrDeliver) {
+            finalSt = Ctx->AdvTxPwrStatus;
+            Ctx->LeTxPwrCmdFinalSt = (ULONG)finalSt;
+            UkeBtRecordReply(&Ctx->Startup, Ctx->AdvTxPwrEvtBuf, Ctx->AdvTxPwrEvtLen);
+            UkeBtEnqueueRxPacket(Ctx, UKE_BT_H4_EVT, Ctx->AdvTxPwrEvtBuf, Ctx->AdvTxPwrEvtLen);
+            goto Exit;
+        }
+
+        /* Transient 0x0C with retries remaining: keep this authentic reply as
+         * fallback in case a subsequent retry fails to transmit or times out. */
+        RtlCopyMemory(savedBuf, Ctx->AdvTxPwrEvtBuf, Ctx->AdvTxPwrEvtLen);
+        savedLen = Ctx->AdvTxPwrEvtLen;
+        finalSt = Ctx->AdvTxPwrStatus;
+        haveSaved = TRUE;
+        Ctx->AdvTxPwrRetriesLeft--;
+        Ctx->LeTxPwrCmdRetries++;
+
+        Ctx->AdvTxPwrResult = UkeBtAdvTxPwrPass;
+        Ctx->AdvTxPwrEvtLen = 0U;
+
+        if (!UkeBtSleepReadyMs(Ctx, UKE_BT_LE_TX_PWR_RETRY_MS) ||
+            !NT_SUCCESS(UkeBtWaitForIbsWake(Ctx)) ||
+            !UkeBtReady(Ctx) ||
+            Ctx->RxRecoveryPending != 0 ||
+            !NT_SUCCESS(UkeBtUartWriteSync(Ctx, Wire, WireLen, FALSE))) {
+            if (UkeBtReady(Ctx)) {
+                UkeBtRecordReply(&Ctx->Startup, savedBuf, savedLen);
+                UkeBtEnqueueRxPacket(Ctx, UKE_BT_H4_EVT, savedBuf, savedLen);
+                Ctx->LeTxPwrCmdFinalSt = (ULONG)finalSt;
+            }
+            goto Exit;
+        }
+    }
+
+Exit:
+    Ctx->AdvTxPwrIntercept = FALSE;
+    Ctx->AdvTxPwrResult = UkeBtAdvTxPwrPass;
+    Ctx->AdvTxPwrEvtLen = 0U;
+    Ctx->AdvTxPwrRetriesLeft = 0U;
+}
+
 static VOID UkeBtProcessWrite(_In_ PUKE_BT_CTX ctx, _In_ WDFREQUEST Request)
 {
     WDF_REQUEST_PARAMETERS params;
@@ -1999,12 +2202,30 @@ static VOID UkeBtProcessWrite(_In_ PUKE_BT_CTX ctx, _In_ WDFREQUEST Request)
         }
         if (NT_SUCCESS(st)) {
             if (UkeBtReady(ctx) && ctx->RxRecoveryPending == 0) {
+                BOOLEAN isAdvTxPwr = (hc->Type == (UCHAR)HciPacketCommand) &&
+                                     UkeBtIsAdvTxPowerCmd(wire + 1U, hc->DataLen);
+                if (isAdvTxPwr) {
+                    ctx->AdvTxPwrResult = UkeBtAdvTxPwrPass;
+                    ctx->AdvTxPwrStatus = 0xFFU;
+                    ctx->AdvTxPwrEvtLen = 0U;
+                    ctx->AdvTxPwrRetriesLeft = UKE_BT_LE_TX_PWR_CMD_RETRIES;
+                    ctx->AdvTxPwrIntercept = TRUE;
+                }
                 st = UkeBtUartWriteSync(ctx, wire, 1U + hc->DataLen, FALSE);
                 if (NT_SUCCESS(st) && hc->Type == (UCHAR)HciPacketCommand) {
                     UkeBtRecordCommand(&ctx->Startup, wire + 1U, hc->DataLen);
                 }
-                /* Drain a fast reply while the UART still has a single consumer. */
-                if (UkeBtReady(ctx)) {
+                if (isAdvTxPwr) {
+                    if (NT_SUCCESS(st) && UkeBtReady(ctx)) {
+                        UkeBtWaitAdvTxPowerLocked(ctx, wire, 1U + hc->DataLen);
+                    } else {
+                        ctx->AdvTxPwrIntercept = FALSE;
+                        ctx->AdvTxPwrResult = UkeBtAdvTxPwrPass;
+                        ctx->AdvTxPwrEvtLen = 0U;
+                        ctx->AdvTxPwrRetriesLeft = 0U;
+                    }
+                } else if (UkeBtReady(ctx)) {
+                    /* Drain a fast reply while the UART still has a single consumer. */
                     (void)UkeBtUartDrainRx(ctx);
                 }
             } else {
@@ -2481,6 +2702,14 @@ static VOID EvtDiagWorkItem(_In_ WDFWORKITEM WorkItem)
     UkeBtWriteParamDword(L"BtIoctlOther", (ULONG)ctx->IoctlOtherCount);
     UkeBtWriteParamDword(L"BtLastIoctlCode", ctx->LastIoctlCode);
     UkeBtWriteParamDword(L"BtLastIoctlSt", ctx->LastIoctlStatus);
+    UkeBtWriteParamDword(L"BtLeTxPwrProbeSt", ctx->LeTxPwrProbeSt);
+    UkeBtWriteParamDword(L"BtLeTxPwrProbeRetries", ctx->LeTxPwrProbeRetries);
+    UkeBtWriteParamDword(L"BtLeTxPwrDbm", ctx->LeTxPwrDbm);
+    if (ctx->LeTxPwrCmdSeen) {
+        UkeBtWriteParamDword(L"BtLeTxPwrCmdFirstSt", ctx->LeTxPwrCmdFirstSt);
+        UkeBtWriteParamDword(L"BtLeTxPwrCmdRetries", ctx->LeTxPwrCmdRetries);
+        UkeBtWriteParamDword(L"BtLeTxPwrCmdFinalSt", ctx->LeTxPwrCmdFinalSt);
+    }
     InterlockedExchange(&ctx->DiagPublishing, 0);
 }
 
@@ -2700,6 +2929,17 @@ static NTSTATUS EvtDeviceD0Entry(_In_ WDFDEVICE Device, _In_ WDF_POWER_DEVICE_ST
     ctx->SendPreShutdown = FALSE;
     ctx->InitAttempts = 0U;
     ctx->UnmatchedReplies = 0U;
+    ctx->LeTxPwrProbeSt = 0xFFFFFFFFU;
+    ctx->LeTxPwrProbeRetries = 0U;
+    ctx->LeTxPwrDbm = 0U;
+    ctx->LeTxPwrCmdFirstSt = 0xFFFFFFFFU;
+    ctx->LeTxPwrCmdRetries = 0U;
+    ctx->LeTxPwrCmdFinalSt = 0xFFFFFFFFU;
+    ctx->LeTxPwrCmdSeen = FALSE;
+    ctx->AdvTxPwrIntercept = FALSE;
+    ctx->AdvTxPwrResult = UkeBtAdvTxPwrPass;
+    ctx->AdvTxPwrEvtLen = 0U;
+    ctx->AdvTxPwrRetriesLeft = 0U;
     RtlZeroMemory(&ctx->Startup, sizeof(ctx->Startup));
     ctx->Startup.D0 = ctx->D0Entries;
     ctx->PublishedRecords = MAXULONG;

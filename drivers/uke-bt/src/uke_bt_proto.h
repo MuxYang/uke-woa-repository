@@ -145,12 +145,20 @@ int UkeBtIbsFinishWake(UKE_BT_IBS_STATE *State);
 #define UKE_BT_OP_READ_EXT_FEATURES 0x1004U
 #define UKE_BT_OP_WRITE_LE_HOST     0x0C6DU
 #define UKE_BT_OP_LE_READ_FEATURES  0x2003U
+#define UKE_BT_OP_LE_READ_ADV_TX_PWR 0x2007U
 #define UKE_BT_OP_READ_BD_ADDR      0x1009U
 #define UKE_BT_OP_QCA_EDL           0xFC00U
 #define UKE_BT_OP_QCA_PRE_SHUTDOWN  0xFC08U
 #define UKE_BT_OP_QCA_WRITE_BD_ADDR 0xFC14U
 #define UKE_BT_OP_QCA_DISABLE_LOG   0xFC17U
 #define UKE_BT_OP_QCA_SET_BAUD      0xFC48U
+
+#define UKE_BT_HCI_ERR_CMD_DISALLOWED 0x0CU
+
+#define UKE_BT_LE_TX_PWR_PROBE_RETRIES 3U
+#define UKE_BT_LE_TX_PWR_CMD_RETRIES   4U
+#define UKE_BT_LE_TX_PWR_RETRY_MS      25U
+#define UKE_BT_LE_TX_PWR_WAIT_MS       250U
 
 /* QCA EDL sub-opcodes */
 #define UKE_BT_EDL_PATCH_VER_REQ    0x19U
@@ -239,6 +247,8 @@ uke_bt_u32 UkeBtBuildPatchConfigCmd(uke_bt_u8 *OutWire, uke_bt_u32 OutCap);
 uke_bt_u32 UkeBtBuildTlvSegCmd(const uke_bt_u8 *Seg, uke_bt_u8 SegLen, uke_bt_u8 *OutWire, uke_bt_u32 OutCap);
 uke_bt_u32 UkeBtBuildDisableLogCmd(uke_bt_u8 *OutWire, uke_bt_u32 OutCap);
 uke_bt_u32 UkeBtBuildHciResetCmd(uke_bt_u8 *OutWire, uke_bt_u32 OutCap);
+uke_bt_u32 UkeBtBuildWriteLeHostCmd(uke_bt_u8 LeSupported, uke_bt_u8 Simultaneous, uke_bt_u8 *OutWire, uke_bt_u32 OutCap);
+uke_bt_u32 UkeBtBuildLeReadAdvTxPowerCmd(uke_bt_u8 *OutWire, uke_bt_u32 OutCap);
 uke_bt_u32 UkeBtBuildWriteBdAddrCmd(const uke_bt_u8 BdAddr[6], uke_bt_u8 *OutWire, uke_bt_u32 OutCap);
 uke_bt_u32 UkeBtBuildPreShutdownCmd(uke_bt_u8 *OutWire, uke_bt_u32 OutCap);
 
@@ -250,10 +260,21 @@ typedef enum _UKE_BT_REPLY {
     UkeBtReplyRejected
 } UKE_BT_REPLY;
 
+typedef enum _UKE_BT_ADV_TX_PWR_ACTION {
+    UkeBtAdvTxPwrPass = 0,
+    UkeBtAdvTxPwrRetry,
+    UkeBtAdvTxPwrDeliver
+} UKE_BT_ADV_TX_PWR_ACTION;
+
 UKE_BT_REPLY UkeBtMatchReply(uke_bt_u16 Opcode, uke_bt_u8 EdlCommand,
                              const uke_bt_u8 *Event, uke_bt_u32 Length);
 int UkeBtHasLeController(const uke_bt_u8 *Event, uke_bt_u32 Length);
 int UkeBtVerifyAddress(const uke_bt_u8 *Event, uke_bt_u32 Length, const uke_bt_u8 Address[6]);
+int UkeBtParseLeAdvTxPower(const uke_bt_u8 *Event, uke_bt_u32 Length,
+                            uke_bt_u8 *OutStatus, uke_bt_s32 *OutDbm);
+int UkeBtIsAdvTxPowerCmd(const uke_bt_u8 *HciCmd, uke_bt_u32 Len);
+UKE_BT_ADV_TX_PWR_ACTION UkeBtCheckAdvTxPowerReply(const uke_bt_u8 *Event, uke_bt_u32 Length,
+                                                   uke_bt_u32 RetriesLeft, uke_bt_u8 *OutStatus);
 
 /* D0 startup diagnostic. Never retain HCI data, addresses or link keys. */
 #define UKE_BT_STARTUP_COMMANDS 80U

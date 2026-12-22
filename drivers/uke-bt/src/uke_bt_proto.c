@@ -441,6 +441,19 @@ uke_bt_u32 UkeBtBuildHciResetCmd(uke_bt_u8 *OutWire, uke_bt_u32 OutCap)
     return UkeBtBuildHciCmd(UKE_BT_OP_HCI_RESET, 0, 0U, OutWire, OutCap);
 }
 
+uke_bt_u32 UkeBtBuildWriteLeHostCmd(uke_bt_u8 LeSupported, uke_bt_u8 Simultaneous, uke_bt_u8 *OutWire, uke_bt_u32 OutCap)
+{
+    uke_bt_u8 p[2];
+    p[0] = LeSupported;
+    p[1] = Simultaneous;
+    return UkeBtBuildHciCmd(UKE_BT_OP_WRITE_LE_HOST, p, 2U, OutWire, OutCap);
+}
+
+uke_bt_u32 UkeBtBuildLeReadAdvTxPowerCmd(uke_bt_u8 *OutWire, uke_bt_u32 OutCap)
+{
+    return UkeBtBuildHciCmd(UKE_BT_OP_LE_READ_ADV_TX_PWR, 0, 0U, OutWire, OutCap);
+}
+
 uke_bt_u32 UkeBtBuildWriteBdAddrCmd(const uke_bt_u8 BdAddr[6], uke_bt_u8 *OutWire, uke_bt_u32 OutCap)
 {
     uke_bt_u8 swapped[6];
@@ -592,6 +605,90 @@ int UkeBtVerifyAddress(const uke_bt_u8 *Event, uke_bt_u32 Length, const uke_bt_u
         }
     }
     return 1;
+}
+
+int UkeBtParseLeAdvTxPower(const uke_bt_u8 *Event, uke_bt_u32 Length,
+                            uke_bt_u8 *OutStatus, uke_bt_s32 *OutDbm)
+{
+    const uke_bt_u8 *ret = 0;
+    uke_bt_u32 n = 0U;
+    uke_bt_s32 dbm;
+
+    if (OutStatus != 0) {
+        *OutStatus = 0xFFU;
+    }
+    if (OutDbm != 0) {
+        *OutDbm = 0;
+    }
+    if (BtCommandStatus(Event, Length) && BtLe16(Event + 4U) == UKE_BT_OP_LE_READ_ADV_TX_PWR) {
+        if (OutStatus != 0) {
+            *OutStatus = Event[2];
+        }
+        return 0;
+    }
+    if (!UkeBtParseCmdComplete(Event, Length, UKE_BT_OP_LE_READ_ADV_TX_PWR, &ret, &n) || n < 1U) {
+        return 0;
+    }
+    if (OutStatus != 0) {
+        *OutStatus = ret[0];
+    }
+    if (ret[0] != 0U || n != 2U) {
+        return 0;
+    }
+    dbm = (uke_bt_s32)(signed char)ret[1];
+    if (dbm < -20 || dbm > 20) {
+        return 0;
+    }
+    if (OutDbm != 0) {
+        *OutDbm = dbm;
+    }
+    return 1;
+}
+
+int UkeBtIsAdvTxPowerCmd(const uke_bt_u8 *HciCmd, uke_bt_u32 Len)
+{
+    return HciCmd != 0 && Len == 3U &&
+           BtLe16(HciCmd) == UKE_BT_OP_LE_READ_ADV_TX_PWR &&
+           HciCmd[2] == 0U;
+}
+
+UKE_BT_ADV_TX_PWR_ACTION UkeBtCheckAdvTxPowerReply(const uke_bt_u8 *Event, uke_bt_u32 Length,
+                                                   uke_bt_u32 RetriesLeft, uke_bt_u8 *OutStatus)
+{
+    const uke_bt_u8 *ret = 0;
+    uke_bt_u32 n = 0U;
+    uke_bt_u8 status;
+
+    if (OutStatus != 0) {
+        *OutStatus = 0xFFU;
+    }
+    if (Event == 0) {
+        return UkeBtAdvTxPwrPass;
+    }
+    if (BtCommandStatus(Event, Length) && BtLe16(Event + 4U) == UKE_BT_OP_LE_READ_ADV_TX_PWR) {
+        status = Event[2];
+        if (OutStatus != 0) {
+            *OutStatus = status;
+        }
+        if (status == UKE_BT_HCI_ERR_CMD_DISALLOWED && RetriesLeft > 0U) {
+            return UkeBtAdvTxPwrRetry;
+        }
+        return UkeBtAdvTxPwrDeliver;
+    }
+    if (!UkeBtParseCmdComplete(Event, Length, UKE_BT_OP_LE_READ_ADV_TX_PWR, &ret, &n)) {
+        return UkeBtAdvTxPwrPass;
+    }
+    if (n < 1U) {
+        return UkeBtAdvTxPwrDeliver;
+    }
+    status = ret[0];
+    if (OutStatus != 0) {
+        *OutStatus = status;
+    }
+    if (status == UKE_BT_HCI_ERR_CMD_DISALLOWED && RetriesLeft > 0U) {
+        return UkeBtAdvTxPwrRetry;
+    }
+    return UkeBtAdvTxPwrDeliver;
 }
 
 void UkeBtRecordCommand(UKE_BT_STARTUP *Startup, const uke_bt_u8 *Cmd, uke_bt_u32 Len)
