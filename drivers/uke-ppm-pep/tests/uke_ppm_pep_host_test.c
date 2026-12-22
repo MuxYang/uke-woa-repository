@@ -130,7 +130,7 @@ static void TestRawLutDecodingAndOrdering(void)
     assert(tbl.HighestFreqMhz == 1901U);
     assert(tbl.NominalFreqMhz == 1901U);
     assert(tbl.LowestFreqMhz == 365U);
-    assert(tbl.LowestNonlinearFreqMhz == 749U);
+    assert(tbl.LowestNonlinearFreqMhz == 365U);
     assert(tbl.States[0].EpssIndex == 12U);
     assert(tbl.States[12].EpssIndex == 0U);
     for (i = 1U; i < tbl.StateCount; ++i) {
@@ -173,13 +173,28 @@ static void TestRawLutDecodingAndOrdering(void)
     assert(tbl.States[1].FreqMhz == 499U && tbl.States[1].EpssIndex == 2U);
     assert(tbl.States[2].FreqMhz == 365U && tbl.States[2].EpssIndex == 0U);
 
-    /* Fallback safety test when raw LUT is empty/zeros */
+    /* Fallback safety test when raw LUT is empty/zeros (matches live SM7675 EPSS 14/18/16 states) */
     memset(rawD0, 0, sizeof(rawD0));
     UkeEpssInitDomainFromRawLut(0U, rawD0, 40U, &tbl);
     assert(tbl.Source == UKE_EPSS_LUT_SOURCE_FALLBACK);
-    assert(tbl.StateCount == 13U);
+    assert(tbl.StateCount == 14U);
     assert(tbl.HighestFreqMhz == 1901U);
     assert(tbl.LowestFreqMhz == 365U);
+    assert(tbl.LowestNonlinearFreqMhz == 365U);
+
+    UkeEpssInitDomainFromRawLut(1U, NULL, 0U, &tbl);
+    assert(tbl.Source == UKE_EPSS_LUT_SOURCE_FALLBACK);
+    assert(tbl.StateCount == 18U);
+    assert(tbl.HighestFreqMhz == 2611U);
+    assert(tbl.LowestFreqMhz == 480U);
+    assert(tbl.LowestNonlinearFreqMhz == 480U);
+
+    UkeEpssInitDomainFromRawLut(2U, NULL, 0U, &tbl);
+    assert(tbl.Source == UKE_EPSS_LUT_SOURCE_FALLBACK);
+    assert(tbl.StateCount == 16U);
+    assert(tbl.HighestFreqMhz == 2803U);
+    assert(tbl.LowestFreqMhz == 480U);
+    assert(tbl.LowestNonlinearFreqMhz == 480U);
 }
 
 static void TestPerfSelectionAndClamping(void)
@@ -196,16 +211,6 @@ static void TestPerfSelectionAndClamping(void)
         rawD0[i] = lD0[i];
     }
     UkeEpssInitDomainFromRawLut(0U, rawD0, 40U, &tbl);
-
-    assert(UkePpmBudgetLimit(&tbl, 0U) == 1901U);
-    assert(UkePpmBudgetLimit(&tbl, UKE_PPM_DISPLAY_OFF) == 1901U);
-    assert(UkePpmBudgetLimit(&tbl, UKE_PPM_ON_BATTERY) == 1901U);
-    assert(UkePpmBudgetLimit(&tbl, UKE_PPM_DISPLAY_OFF | UKE_PPM_ON_BATTERY) == 749U);
-    {
-        UKE_EPSS_DOMAIN_TABLE fallback = tbl;
-        fallback.Source = UKE_EPSS_LUT_SOURCE_FALLBACK;
-        assert(UkePpmBudgetLimit(&fallback, UKE_PPM_DISPLAY_OFF | UKE_PPM_ON_BATTERY) == 1901U);
-    }
 
     /* Discrete state selection: index 0 is highest (1901 MHz, EPSS 12), index 12 is lowest (365 MHz, EPSS 0) */
     assert(UkeEpssSelectDiscreteState(&tbl, 0U, 12U, 0U, &epssIdx, &freqMhz));

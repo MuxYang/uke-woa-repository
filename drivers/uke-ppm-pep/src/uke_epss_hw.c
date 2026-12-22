@@ -1,21 +1,21 @@
 // SPDX-License-Identifier: MIT
 #include "uke_epss_hw.h"
 
-/* Fallback MHz tables matching UkeCpuCppc_amu.asl if raw MMIO LUT is invalid */
+/* Fallback MHz tables matching live SM7675 EPSS LUT if raw MMIO LUT is invalid */
 static const uke_u32 g_FallbackDomain0Mhz[] = {
-    365U, 499U, 614U, 749U, 883U, 998U, 1133U, 1248U,
-    1382U, 1498U, 1632U, 1747U, 1901U
+    365U, 442U, 595U, 787U, 902U, 1018U, 1114U, 1229U,
+    1344U, 1478U, 1594U, 1709U, 1843U, 1901U
 };
 
 static const uke_u32 g_FallbackDomain1Mhz[] = {
-    480U, 614U, 749U, 883U, 1018U, 1152U, 1286U, 1421U,
-    1555U, 1690U, 1805U, 1939U, 2074U, 2208U, 2342U, 2477U,
-    2611U
+    480U, 634U, 787U, 941U, 1056U, 1190U, 1286U, 1402U,
+    1498U, 1594U, 1709U, 1824U, 1920U, 2074U, 2189U, 2362U,
+    2573U, 2611U
 };
 
 static const uke_u32 g_FallbackDomain2Mhz[] = {
-    480U, 653U, 806U, 979U, 1152U, 1306U, 1478U, 1651U,
-    1805U, 1978U, 2150U, 2304U, 2477U, 2650U, 2803U
+    480U, 634U, 787U, 960U, 1094U, 1210U, 1325U, 1459U,
+    1651U, 1766U, 1901U, 2150U, 2304U, 2458U, 2669U, 2803U
 };
 
 static void ZeroTable(UKE_EPSS_DOMAIN_TABLE *tbl)
@@ -173,7 +173,6 @@ static void PopulateFallbackTable(uke_u32 domainId, UKE_EPSS_DOMAIN_TABLE *out)
     const uke_u32 *ascTable = g_FallbackDomain0Mhz;
     uke_u32 count = (uke_u32)(sizeof(g_FallbackDomain0Mhz) / sizeof(g_FallbackDomain0Mhz[0]));
     uke_u32 i;
-    uke_u32 lowNlAscIdx;
 
     if (domainId == 1U) {
         ascTable = g_FallbackDomain1Mhz;
@@ -200,9 +199,8 @@ static void PopulateFallbackTable(uke_u32 domainId, UKE_EPSS_DOMAIN_TABLE *out)
 
     out->HighestFreqMhz = out->States[0].FreqMhz;
     out->NominalFreqMhz = out->States[0].FreqMhz;
-    lowNlAscIdx = (count > 4U) ? 3U : 0U;
-    out->LowestNonlinearFreqMhz = out->States[count - 1U - lowNlAscIdx].FreqMhz;
     out->LowestFreqMhz = out->States[count - 1U].FreqMhz;
+    out->LowestNonlinearFreqMhz = out->LowestFreqMhz;
 
     for (i = 0U; i < UKE_EPSS_LUT_TABLE_CAP; ++i) {
         if (i < count) {
@@ -282,7 +280,6 @@ void UkeEpssInitDomainFromRawLut(
     {
         uke_u32 minFreq = ascStates[0].FreqMhz;
         uke_u32 maxFreq = ascStates[ascCount - 1U].FreqMhz;
-        uke_u32 lowNlAscIdx;
 
         if (minFreq < 100U || maxFreq > 4500U || maxFreq <= minFreq) {
             PopulateFallbackTable(domainId, out);
@@ -303,9 +300,8 @@ void UkeEpssInitDomainFromRawLut(
 
         out->HighestFreqMhz = out->States[0].FreqMhz;
         out->NominalFreqMhz = out->States[0].FreqMhz;
-        lowNlAscIdx = (ascCount > 4U) ? 3U : 0U;
-        out->LowestNonlinearFreqMhz = out->States[ascCount - 1U - lowNlAscIdx].FreqMhz;
         out->LowestFreqMhz = out->States[ascCount - 1U].FreqMhz;
+        out->LowestNonlinearFreqMhz = out->LowestFreqMhz;
 
         for (i = 0U; i < UKE_EPSS_LUT_TABLE_CAP; ++i) {
             if (i <= maxSeenRawIdx && rawIdxFreq[i] != 0U) {
