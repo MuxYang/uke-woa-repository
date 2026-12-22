@@ -27,6 +27,15 @@ register reads, 64-bit counters and the last fatal snapshot. The existing
 `KUFS` v2 registry record remains 128 bytes. Offline tests cover the recovery
 policy and codec. Pad 7 fault injection and S4 cycles require hardware.
 
+## v1.0.0.15 (Performance)
+
+- **HS-G5 negotiation**: Default `HighSpeedGearMode` raised to `5`, reading `PA_TXHSADAPTTYPE` from M-PHY attribute `0x00A1` (`UFS_MIB_MPHY_RX_G5_ADAPT_CAP`) with fallback to `0x009F`, and stepping down cleanly `HS-G5 -> HS-G4 -> HS-G3` on link-change failure.
+- **WriteBooster**: Queries device/unit descriptors and enables `fWriteBoosterEn` (shared UFS 4.0 or LU-dedicated UFS 3.1), hibernate flush, and runtime flush flags when supported. Telemetry `ConfigFlags` bits 3–6 report support, enablement, shared type, and flush state.
+- **Interrupt aggregation (`UTRIACR`)**: Adds `InterruptAggrCount` (default `8`) and `InterruptAggrTimeout` (default `1` × 40 µs) while setting `UTRD.Dw0[24]` (`I`) for queue-depth-1 commands to avoid aggregation latency on Q1T1 I/O. Telemetry `ConfigFlags` bit 7 reports `UTRIACR` active.
+- **Transfer & host-side optimizations**: Expands `UFS_MAX_PRDT_ENTRIES` to `192` (`UFS_MAX_XFER_BYTES` to `1 MiB`, keeping 768 B `TailPad`), adds `UkeUfsDmaWriteBarrier`/`UkeUfsDmaReadBarrier`/`UkeUfsSlotReleaseBarrier` ARM64 barriers, caches `StorPortGetScatterGatherList` in `HwBuildIo`, enables `STOR_PERF_DPC_REDIRECTION`, and trims UPIU zeroing in `UkeUfsEncodeCommand`.
+
+`UKE_UFS_DUMP_DATA_VERSION` is bumped to `3` to reflect the new `UKE_UFS_CONFIG` fields. `UDG0` remains v1 on this branch (v2 is introduced in the sibling timeout-reset fix PR).
+
 ## Earlier verification
 
 v1.0.0.5: Fixed DIRQL `UkeUfsInterrupt` W1C ordering (`UFS_REG_IS` cleared with full `__dsb(_ARM64_BARRIER_SY)` barrier before sampling `UFS_REG_UTRLDBR`, plus bounded drain loop), added `StorPortSynchronizeAccess` slot synchronization across `HwStorStartIo`/`Abort`/`ResetLun`/`ResetBus`, and moved slot release after response decode; live-verified on Pad 7 under concurrent 4-worker random 4K/64K write/flush/read + DVFS stress with 0 Event ID 129/153 stalls. Builds cleanly on v1.0.0.4 boot-drive & dump-mode compliance, strictly read-only WLUN `0xC4` RPMB bridge (`"UKERPMB0"`), and surgical GPT-metadata-only A/B slot switch (`"UKEGPT00"`).

@@ -9,7 +9,7 @@ Signature   = "$WINDOWS NT$"
 Class       = SCSIAdapter
 ClassGuid   = {4D36E97B-E325-11CE-BFC1-08002BE10318}
 Provider    = %ProviderName%
-DriverVer   = 12/17/2026,1.0.0.13
+DriverVer   = 12/22/2026,1.0.0.15
 CatalogFile = uke_ufs.cat
 PnpLockdown = 1
 
@@ -43,7 +43,7 @@ uke_ufs.sys,,,0x00000100
 AddReg = UkeUfs_HwParams
 
 [UkeUfs_HwParams]
-HKR,, "HighSpeedGearMode", 0x00010001, 3
+HKR,, "HighSpeedGearMode", 0x00010001, 5
 HKR,, "HSSeries",          0x00010001, 2
 HKR,, "NumLanes",          0x00010001, 2
 HKR,, "ReadOnlyMode",      0x00010001, 1
@@ -63,7 +63,7 @@ AddReg         = UkeUfs_ServiceParams
 [UkeUfs_ServiceParams]
 HKR, "Parameters",        "BusType",           0x00010001, 0x13
 HKR, "Parameters",        "IoTimeoutValue",    0x00010001, 30
-HKR, "Parameters\Device", "HighSpeedGearMode", 0x00010003, 3
+HKR, "Parameters\Device", "HighSpeedGearMode", 0x00010003, 5
 HKR, "Parameters\Device", "HSSeries",          0x00010003, 2
 HKR, "Parameters\Device", "NumLanes",          0x00010003, 2
 HKR, "Parameters\Device", "ReadOnlyMode",      0x00010003, 1
@@ -71,6 +71,8 @@ HKR, "Parameters\Device", "WriteAllowLun",     0x00010003, 0
 HKR, "Parameters\Device", "WriteAllowStartLba",0x00010003, 0
 HKR, "Parameters\Device", "WriteAllowEndLba",  0x00010003, 0
 HKR, "Parameters\Device", "AutoHibern8IdleMs",0x00010003, 150
+HKR, "Parameters\Device", "InterruptAggrCount",0x00010003, 8
+HKR, "Parameters\Device", "InterruptAggrTimeout",0x00010003, 1
 
 [Strings]
 ProviderName       = "UKE WoA Project"

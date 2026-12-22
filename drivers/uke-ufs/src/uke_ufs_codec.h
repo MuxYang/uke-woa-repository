@@ -82,6 +82,15 @@ void UkeUfsEncodeNopOut(
     uint8_t taskTag
 );
 
+void UkeUfsEncodeQueryFlagIndexed(
+    UKE_UFS_UCD_SLOT* slot,
+    uint8_t taskTag,
+    uint8_t isWrite,
+    uint8_t opcode,
+    uint8_t idn,
+    uint8_t index
+);
+
 void UkeUfsEncodeQueryFlag(
     UKE_UFS_UCD_SLOT* slot,
     uint8_t taskTag,
@@ -89,6 +98,19 @@ void UkeUfsEncodeQueryFlag(
     uint8_t opcode,
     uint8_t idn
 );
+
+int UkeUfsParseWriteBoosterConfig(
+    const uint8_t* devDesc,
+    uint32_t devDescLen,
+    const uint8_t* unitDesc,
+    uint32_t unitDescLen,
+    uint8_t targetLun,
+    uint8_t* outWbType,
+    uint8_t* outWbIndex,
+    uint32_t* outAllocUnits
+);
+
+uint32_t UkeUfsEncodeUtriacr(uint32_t count, uint32_t timeout);
 
 void UkeUfsEncodeQueryDesc(
     UKE_UFS_UCD_SLOT* slot,
@@ -166,20 +188,22 @@ uint16_t UkeUfsEncodePrdtFromFragments(
  * Returns 0 if normal mode, or non-zero dump mode (1=crash, 2=hiber, 3=mark).
  */
 typedef struct _UKE_UFS_CONFIG {
-    uint32_t HighSpeedGearMode; /* 3 or 4 (default 3) */
-    uint32_t HSSeries;          /* 1=Rate-A, 2=Rate-B (default 2) */
-    uint32_t NumLanes;          /* 1 or 2 (default 2) */
-    uint32_t ReadOnlyMode;      /* 1=reject write commands with DATA_PROTECT, 0=windowed R/W */
-    uint32_t SkipHsInit;        /* 1=stay in pre-negotiated PWM mode for debugging */
-    uint32_t TimeoutMs;         /* Command/UIC polling timeout during init */
-    uint32_t WriteAllowLun;     /* Pad 7 Windows user LUN (0) */
-    uint32_t WriteAllowStartLba;/* Inclusive start LBA for diagnostic write window (4 KiB blocks) */
-    uint32_t WriteAllowEndLba;  /* Inclusive end LBA for diagnostic write window */
-    uint32_t AutoHibern8IdleMs; /* 0 disables the controller idle timer */
+    uint32_t HighSpeedGearMode;    /* 1..5 (default 5, clamped by PA_MAXRXHSGEAR with step-down fallback) */
+    uint32_t HSSeries;             /* 1=Rate-A, 2=Rate-B (default 2) */
+    uint32_t NumLanes;             /* 1 or 2 (default 2) */
+    uint32_t ReadOnlyMode;         /* 1=reject write commands with DATA_PROTECT, 0=windowed R/W */
+    uint32_t SkipHsInit;           /* 1=stay in pre-negotiated PWM mode for debugging */
+    uint32_t TimeoutMs;            /* Command/UIC polling timeout during init */
+    uint32_t WriteAllowLun;        /* Pad 7 Windows user LUN (0) */
+    uint32_t WriteAllowStartLba;   /* Inclusive start LBA for diagnostic write window (4 KiB blocks) */
+    uint32_t WriteAllowEndLba;     /* Inclusive end LBA for diagnostic write window */
+    uint32_t AutoHibern8IdleMs;    /* 0 disables the controller idle timer */
+    uint32_t InterruptAggrCount;   /* 0 disables UTRIACR; 1..31 completions */
+    uint32_t InterruptAggrTimeout; /* 0..255 ticks (40 us each) */
 } UKE_UFS_CONFIG;
 
 #define UKE_UFS_DUMP_DATA_MAGIC   0x44534655u /* 'UFSD' */
-#define UKE_UFS_DUMP_DATA_VERSION 2u
+#define UKE_UFS_DUMP_DATA_VERSION 3u
 
 typedef struct _UKE_UFS_DUMP_PRIVATE_DATA {
     uint32_t          Magic;

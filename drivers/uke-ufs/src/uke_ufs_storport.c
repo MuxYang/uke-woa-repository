@@ -223,8 +223,9 @@ Complete:
     SrbSetSrbStatus(srb, srbStatus);
     if (srbExt != NULL) {
         srbExt->Active = FALSE;
+        srbExt->Prebuilt = FALSE;
     }
-    UkeUfsMemBarrier();
+    UkeUfsSlotReleaseBarrier();
     Ext->SlotSrbs[Slot] = NULL;
     Ext->ActiveSlotMask &= ~(1u << Slot);
     ++Ext->Diag.CompleteCount;
@@ -247,10 +248,18 @@ static BOOLEAN UkeUfsSubmitSlotSynced(_In_ PVOID HwDeviceExtension, _In_ PVOID C
         ++ext->Diag.BusyCount;
         return FALSE;
     }
+    if (ext->UtriacrActive) {
+        /* Keep Q1T1 latency at zero aggregation delay; coalesce completions when QD >= 2. */
+        if (ext->ActiveSlotMask == 0u) {
+            ext->Utrl[ctx->Slot].Dw0 |= UFS_TRD_INT_CMD;
+        } else {
+            ext->Utrl[ctx->Slot].Dw0 &= ~UFS_TRD_INT_CMD;
+        }
+    }
     ext->SlotSrbs[ctx->Slot] = ctx->Srb;
     ext->ActiveSlotMask |= bit;
     ++ext->Diag.SubmitCount;
-    UkeUfsMemBarrier();
+    UkeUfsDmaWriteBarrier();
     UkeUfsRegWrite(ext, UFS_REG_UTRLDBR, bit);
     return TRUE;
 }
@@ -286,6 +295,7 @@ static VOID UkeUfsSubmitSlot(_In_ PUKE_UFS_EXTENSION Ext, _In_ ULONG Slot, _In_ 
             PUKE_UFS_SRB_EXT srbExt = UkeUfsRequestContext(Ext, Srb);
             if (srbExt != NULL) {
                 srbExt->Active = FALSE;
+                srbExt->Prebuilt = FALSE;
             }
             SrbSetSrbStatus(Srb, SRB_STATUS_BUSY);
             StorPortNotification(RequestComplete, Ext, Srb);
@@ -703,7 +713,7 @@ ULONG UkeUfsFindAdapter(
 
     ConfigInfo->MaximumTransferLength = ext->MaxTransferLength;
     ConfigInfo->NumberOfPhysicalBreaks =
-        (ext->DumpMode != 0u) ? UFS_DUMP_MAX_PRDT_BREAKS : (UFS_MAX_PRDT_ENTRIES - 1u);
+        (ext->DumpMode != 0u) ? UFS_DUMP_MAX_PRDT_BREAKS : (UFS_MAX_PRDT_ENTRIES - 4u);
     ConfigInfo->AlignmentMask = 3u; /* DWORD alignment for UFSHCI PRDT */
     ConfigInfo->NumberOfBuses = 1u;
     ConfigInfo->InitiatorBusId[0] = 0xFFu;
@@ -746,6 +756,32 @@ ULONG UkeUfsFindAdapter(
     return SP_RETURN_FOUND;
 }
 
+static VOID UkeUfsConfigurePerfOpts(_In_ PUKE_UFS_EXTENSION Ext) {
+    PERF_CONFIGURATION_DATA perf;
+    ULONG status;
+
+    if (Ext->DumpMode != 0u) {
+        return;
+    }
+    UkeUfsMemZero(&perf, sizeof(perf));
+    perf.Version = STOR_PERF_VERSION;
+    perf.Size = sizeof(perf);
+    status = StorPortInitializePerfOpts(Ext, TRUE, &perf);
+    if (status != STOR_STATUS_SUCCESS) {
+        return;
+    }
+    if ((perf.Flags & STOR_PERF_DPC_REDIRECTION) == 0u) {
+        return;
+    }
+    /*
+     * Enable ONLY STOR_PERF_DPC_REDIRECTION to spread completion DPCs across
+     * ARM64 cores. Never enable STOR_PERF_OPTIMIZE_FOR_COMPLETION_DURING_STARTIO
+     * without STOR_PERF_CONCURRENT_CHANNELS.
+     */
+    perf.Flags = STOR_PERF_DPC_REDIRECTION;
+    (VOID)StorPortInitializePerfOpts(Ext, FALSE, &perf);
+}
+
 _Use_decl_annotations_
 BOOLEAN UkeUfsHwInitialize(PVOID DeviceExtension) {
     PUKE_UFS_EXTENSION ext = (PUKE_UFS_EXTENSION)DeviceExtension;
@@ -767,6 +803,7 @@ BOOLEAN UkeUfsHwInitialize(PVOID DeviceExtension) {
     /* StorPortInitializeDpc requires the passive stage of HwInitialize.
      * Keep the synchronous boot path if the port does not support DPCs. */
     if (!StorPortEnablePassiveInitialization(ext, UkeUfsPassiveInitialize)) {
+        UkeUfsConfigurePerfOpts(ext);
         UkeUfsPublishController(ext, UkeUfsInitController(ext, FALSE));
         return ext->AdapterReady;
     }
@@ -779,6 +816,7 @@ BOOLEAN UkeUfsPassiveInitialize(PVOID DeviceExtension) {
     BOOLEAN ok;
     StorPortInitializeDpc(ext, &ext->RecoveryDpc, UkeUfsRecoveryDpc);
     ext->RecoveryDpcReady = TRUE;
+    UkeUfsConfigurePerfOpts(ext);
     ok = UkeUfsInitController(ext, TRUE);
     (VOID)StorPortSynchronizeAccess(ext, UkeUfsPublishSynced, &ok);
     return ok;
@@ -786,8 +824,47 @@ BOOLEAN UkeUfsPassiveInitialize(PVOID DeviceExtension) {
 
 _Use_decl_annotations_
 BOOLEAN UkeUfsBuildIo(PVOID DeviceExtension, PSCSI_REQUEST_BLOCK Srb) {
-    UNREFERENCED_PARAMETER(DeviceExtension);
-    UNREFERENCED_PARAMETER(Srb);
+    PUKE_UFS_EXTENSION ext = (PUKE_UFS_EXTENSION)DeviceExtension;
+    PVOID req = (PVOID)Srb;
+    PUKE_UFS_SRB_EXT srbExt;
+    const UCHAR* cdb;
+    UCHAR cdbLen;
+    ULONG xferLen;
+    ULONG srbFlags;
+    UCHAR dd = UFS_TRD_DD_NONE;
+
+    if (ext->DumpMode != 0u || SrbGetSrbFunction(req) != SRB_FUNCTION_EXECUTE_SCSI) {
+        return TRUE;
+    }
+    srbExt = UkeUfsRequestContext(ext, req);
+    if (srbExt == NULL) {
+        return TRUE;
+    }
+    srbExt->Prebuilt = FALSE;
+    srbExt->Sgl = NULL;
+
+    cdb = (const UCHAR*)SrbGetCdb(req);
+    cdbLen = SrbGetCdbLength(req);
+    if (cdb == NULL || cdbLen == 0u || cdbLen > 16u || cdb[0] == 0x42u) {
+        return TRUE;
+    }
+    xferLen = SrbGetDataTransferLength(req);
+    if (xferLen > 0u && xferLen <= ext->MaxTransferLength) {
+        srbFlags = SrbGetSrbFlags(req) & (SRB_FLAGS_DATA_OUT | SRB_FLAGS_DATA_IN);
+        if (srbFlags == SRB_FLAGS_DATA_OUT) {
+            dd = UFS_TRD_DD_WRITE;
+        } else if (srbFlags == SRB_FLAGS_DATA_IN) {
+            dd = UFS_TRD_DD_READ;
+        }
+        if (dd != UFS_TRD_DD_NONE) {
+            srbExt->Sgl = StorPortGetScatterGatherList(ext, Srb);
+            if (srbExt->Sgl != NULL) {
+                srbExt->DataDir = dd;
+                srbExt->XferLen = xferLen;
+                srbExt->Prebuilt = TRUE;
+            }
+        }
+    }
     return TRUE;
 }
 
@@ -1205,7 +1282,9 @@ BOOLEAN UkeUfsStartIo(PVOID DeviceExtension, PSCSI_REQUEST_BLOCK Srb) {
             }
             prdtCount = UkeUfsAppendPrdtSegment(ucd->Prdt, maxPrdt, 0u, bouncePhys, xferLen);
         } else {
-            PSTOR_SCATTER_GATHER_LIST sgl = StorPortGetScatterGatherList(ext, (PSCSI_REQUEST_BLOCK)req);
+            PSTOR_SCATTER_GATHER_LIST sgl =
+                (srbExt != NULL && srbExt->Prebuilt && srbExt->Sgl != NULL) ?
+                    srbExt->Sgl : StorPortGetScatterGatherList(ext, (PSCSI_REQUEST_BLOCK)req);
             if (sgl != NULL && sgl->NumberOfElements <= maxPrdt) {
                 ULONG remaining = xferLen;
                 ULONG k;
@@ -1353,6 +1432,9 @@ BOOLEAN UkeUfsInterrupt(PVOID DeviceExtension) {
         /* W1C then full ARM64 barrier BEFORE UTRLDBR. A racing completion
          * either appears in this sample or reasserts the level-triggered IRQ. */
         UkeUfsRegWrite(ext, UFS_REG_IS, runtimeIs);
+        if (ext->UtriacrActive) {
+            UkeUfsRegWrite(ext, UFS_REG_UTRIACR, UFS_UTRIACR_IAEN | UFS_UTRIACR_CTR);
+        }
         UkeUfsMemBarrier();
         dbr = UkeUfsRegRead(ext, UFS_REG_UTRLDBR);
         if ((runtimeIs & UFS_IS_UE) != 0u) {
@@ -1366,7 +1448,7 @@ BOOLEAN UkeUfsInterrupt(PVOID DeviceExtension) {
         }
         completed = ext->ActiveSlotMask & ~dbr;
         if (completed != 0u) {
-            UkeUfsMemBarrier();
+            UkeUfsDmaReadBarrier();
             for (slot = 0u; slot < ext->MaxScsiSlots; ++slot) {
                 if ((completed & (1u << slot)) != 0u) {
                     UkeUfsCompleteSlot(ext, slot);

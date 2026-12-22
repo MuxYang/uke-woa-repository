@@ -34,6 +34,30 @@ FORCEINLINE VOID UkeUfsMemBarrier(VOID) {
 #endif
 }
 
+FORCEINLINE VOID UkeUfsDmaWriteBarrier(VOID) {
+#ifdef _M_ARM64
+    __dsb(_ARM64_BARRIER_OSHST);
+#else
+    _ReadWriteBarrier();
+#endif
+}
+
+FORCEINLINE VOID UkeUfsDmaReadBarrier(VOID) {
+#ifdef _M_ARM64
+    __dmb(_ARM64_BARRIER_OSHLD);
+#else
+    _ReadWriteBarrier();
+#endif
+}
+
+FORCEINLINE VOID UkeUfsSlotReleaseBarrier(VOID) {
+#ifdef _M_ARM64
+    __dmb(_ARM64_BARRIER_ISH);
+#else
+    _ReadWriteBarrier();
+#endif
+}
+
 #include "uke_ufs_hw.h"
 #include "uke_ufs_codec.h"
 #include "uke_ufs_diag.h"
@@ -75,7 +99,7 @@ typedef struct _UKE_UFS_TELEMETRY {
     ULONG G4AttemptStatus; /* 0=not attempted, 1=G4 ok, >=10 G4 fail before G3 fallback */
     ULONG G4UpmsHcs;
     ULONG G4Uecpa;
-    ULONG ConfigFlags;     /* Bit0=ReadOnlyMode, Bit1=WriteWindowActive */
+    ULONG ConfigFlags;     /* Bit0=RO, Bit1=WriteWin, Bit2=Dump, Bit3=WBSup, Bit4=WBEn, Bit5=WBShared, Bit6=WBFlush, Bit7=UTRIACR */
 } UKE_UFS_TELEMETRY;
 
 #define UKE_UFS_TELEMETRY_MAGIC   0x5346554Bu /* 'KUFS' */
@@ -89,8 +113,12 @@ typedef struct _UKE_UFS_SRB_EXT {
     BOOLEAN UsedBounce;
     UCHAR   CdbOpcode;
     UCHAR   Lun;
-    UCHAR   ReservedPad[3];
+    UCHAR   DataDir;
+    BOOLEAN Prebuilt;
+    UCHAR   ReservedPad;
+    ULONG   XferLen;
     PVOID   MappedBuffer;
+    PSTOR_SCATTER_GATHER_LIST Sgl;
 } UKE_UFS_SRB_EXT, *PUKE_UFS_SRB_EXT;
 
 typedef struct _UKE_UFS_EXTENSION {
@@ -104,6 +132,7 @@ typedef struct _UKE_UFS_EXTENSION {
     BOOLEAN             WriteGeometryValid;
     BOOLEAN             AhitActive;
     BOOLEAN             AhitFallbackDisabled;
+    BOOLEAN             UtriacrActive;
     BOOLEAN             RecoveryDpcReady;
     volatile BOOLEAN    RecoveryPending;
     volatile BOOLEAN    RecoverOnStartIo;
