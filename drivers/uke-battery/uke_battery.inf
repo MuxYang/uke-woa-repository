@@ -10,7 +10,7 @@ Class       = Battery
 ClassGuid   = {72631e54-78a4-11d0-bcf7-00aa00b7b32a}
 Provider    = %ManufacturerName%
 CatalogFile = uke_battery.cat
-DriverVer   = 12/17/2026,1.0.0.31
+DriverVer   = 12/22/2026,1.0.0.32
 PnpLockdown = 1
 
 [DestinationDirs]

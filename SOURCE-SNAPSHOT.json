@@ -537,7 +537,7 @@
     {
       "path": "drivers/uke-battery/uke_battery.inf",
       "size": 1354,
-      "sha256": "80b65d648754ecfe6bca2739b46598ee7773770eba3e1a0cbbbe97a93a05f18b"
+      "sha256": "743bf62e67d34e1a8767946875639d771f3cd4c1a28a3f00d815ae62ba7351bb"
     },
     {
       "path": "drivers/uke-bt/README.md",
