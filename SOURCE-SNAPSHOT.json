@@ -1736,8 +1736,8 @@
     },
     {
       "path": "drivers/uke-ufs/README.md",
-      "size": 3498,
-      "sha256": "65233f936e74598f848e4d5a95d680a308abf004f712999c96a25ed261888562"
+      "size": 4910,
+      "sha256": "d68618120994b67bc41bac12ce17ee662dd8354875af978bc4198b15ddf24f82"
     },
     {
       "path": "drivers/uke-ufs/build.py",
@@ -1746,18 +1746,18 @@
     },
     {
       "path": "drivers/uke-ufs/src/uke_ufs.h",
-      "size": 6842,
-      "sha256": "5acd840205eb32f7b1e03f26155de797c747d3e9d06ab00b99ccdb59f1f28d17"
+      "size": 7446,
+      "sha256": "6bc6369b6b86dd524c4e0fe579f0f2363743544c884dd2bdc84605bf6d15e5ac"
     },
     {
       "path": "drivers/uke-ufs/src/uke_ufs_codec.c",
-      "size": 26948,
-      "sha256": "85e07b1ac8bfe810258747beaaa1e8eadb0d3e509c05ab890174356d744e1da3"
+      "size": 29842,
+      "sha256": "1a6791fe01db50dfe75e5e8fad4e956ca2a0274964cdc4e5b024de7828f20b3f"
     },
     {
       "path": "drivers/uke-ufs/src/uke_ufs_codec.h",
-      "size": 6818,
-      "sha256": "9b2b001f5946a19fbac08743603b5071a4fa36cdd705b25a9de3bf9766336732"
+      "size": 7519,
+      "sha256": "46ecfc68d754ec0a06314d0545e2971cac45651ff7779d61b666e46f75602aa3"
     },
     {
       "path": "drivers/uke-ufs/src/uke_ufs_diag.h",
@@ -1766,28 +1766,28 @@
     },
     {
       "path": "drivers/uke-ufs/src/uke_ufs_hw.h",
-      "size": 12319,
-      "sha256": "dbd1c552688213c43f2c86284ad88bb599e16348cfc9af7dd0a0d90adfd8d185"
+      "size": 13841,
+      "sha256": "131bf887bdad982878fce759e08d3955bbb29161db14fa09c4d476d15540a42f"
     },
     {
       "path": "drivers/uke-ufs/src/uke_ufs_hwinit.c",
-      "size": 47136,
-      "sha256": "ac650ed9bf7f7834abea75889956fc5d79f01ae8e37e85e05e0b90325ab1e4a6"
+      "size": 51864,
+      "sha256": "4feadd00f18d496c46f11a376916ad1589a6e2f5c78291a5ec85fd1a7f49fa80"
     },
     {
       "path": "drivers/uke-ufs/src/uke_ufs_storport.c",
-      "size": 59641,
-      "sha256": "7009b16784c6a26da85e10492507067012d22be56e916f1ad98ad995500677c5"
+      "size": 62428,
+      "sha256": "cb775ccc843a6ae071f197cbe90d625a44462c8b591dec2e138e8f03730c0dbc"
     },
     {
       "path": "drivers/uke-ufs/tests/uke_ufs_host_test.c",
-      "size": 34647,
-      "sha256": "e9bbb96363832ece9e3830e06d26a0e90060c9ca941a3121e330c3e4d06f75fc"
+      "size": 39010,
+      "sha256": "3ff3f94c7401ace76a14e00db2244cc84d984a503e0b7055c4f2f6baf64f9df9"
     },
     {
       "path": "drivers/uke-ufs/uke_ufs.inf",
-      "size": 2329,
-      "sha256": "ccca33774413a272bf59b85c3e93b72fb627b755fed53d23940f27e62a8aed04"
+      "size": 2453,
+      "sha256": "eaaa4da29d2d50bf057dbedd11c86a4da170c8c016c8f9b48db2b0950e23047b"
     },
     {
       "path": "drivers/uke-usb-phy/README.md",
