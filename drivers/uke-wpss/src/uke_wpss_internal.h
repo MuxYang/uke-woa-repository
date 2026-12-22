@@ -112,7 +112,8 @@ typedef enum {
     UkeLogQueue, UkeLogTake, UkeLogAck, UkeLogFinish, UkeLogCancel, UkeLogAbort,
     UkeLogAdapter, UkeLogRxCancel, UkeLogTxCancel, UkeLogPower, UkeLogRestart,
     UkeLogPil, UkeLogQmi, UkeLogScan, UkeLogReceive, UkeLogIndicate, UkeLogDisconnect,
-    UkeLogHibernate, UkeLogPas, UkeLogPasStop, UkeLogRecovery, UkeLogQmiProgress
+    UkeLogHibernate, UkeLogPas, UkeLogPasStop, UkeLogRecovery, UkeLogQmiProgress,
+    UkeLogSmmu
 } UKE_WIFI_EVENT;
 VOID UkeWpssRecord(_In_ WDFDEVICE Device, UKE_WIFI_EVENT Event, ULONG Detail, ULONG Value);
 VOID UkeWpssReportResumeFailure(_In_ WDFDEVICE Device, _In_ ULONG Attempt, _In_ NTSTATUS Reason);

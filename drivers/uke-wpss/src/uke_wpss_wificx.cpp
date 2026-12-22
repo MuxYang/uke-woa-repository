@@ -215,6 +215,7 @@ typedef struct _UKE_WIFI_DEV_CTX {
     /* Modern Standby display-state tracking & symmetric D0 power reference */
     PVOID               DisplayStateReg;
     volatile LONG       DisplayOff;
+    volatile LONG       DeferredResumeBoot;
     WDFWAITLOCK         PowerRefLock;
     BOOLEAN             PowerRefHeld;
 
@@ -624,6 +625,7 @@ static VOID UkeWifiPublishResumeLink(PUKE_WIFI_DEV_CTX ctx)
     KeReleaseSpinLock(&ctx->RxRingLock, irql);
 
     if (adapter != NULL) {
+        InterlockedExchange(&ctx->DeferredResumeBoot, 0L);
         UkeWifiSetAdapterLinkState(adapter, FALSE, 0ULL);
         if (indicate) {
             NDIS_STATUS status = UkeWifiIndicateDisassociation(ctx, lost.PortId, lost.Bssid,
@@ -4831,6 +4833,15 @@ static NTSTATUS UkeWifiDisplayChanged(
         UkeWifiUpdatePowerRef(ctx, off == 0L);
     }
     if (off == 0L) {
+        if (InterlockedCompareExchange(&ctx->D0Suspended, 0L, 0L) == 0L &&
+            InterlockedCompareExchange(&ctx->Suspending, 0L, 0L) == 0L &&
+            InterlockedCompareExchange(&ctx->Releasing, 0L, 0L) == 0L &&
+            InterlockedCompareExchange(&ctx->ReleaseFailed, 0L, 0L) == 0L &&
+            InterlockedCompareExchange(&ctx->PollLeaked, 0L, 0L) == 0L &&
+            InterlockedExchange(&ctx->DeferredResumeBoot, 0L) != 0L &&
+            InterlockedCompareExchange(&ctx->ResumeBootNeeded, 0L, 0L) != 0L) {
+            (VOID)UkeWifiScheduleStart(ctx);
+        }
         KeSetEvent(&ctx->PollWakeEvent, IO_NO_INCREMENT, FALSE);
     }
     return STATUS_SUCCESS;
@@ -5031,6 +5042,7 @@ extern "C" NTSTATUS UkeWifiOnPrepareHardware(_In_ WDFDEVICE Device)
         InterlockedExchange(&devCtx->ShutdownQuiesce, 0L);
         InterlockedExchange(&devCtx->D0Suspended, 0L);
         InterlockedExchange(&devCtx->ResumeBootNeeded, 0L);
+        InterlockedExchange(&devCtx->DeferredResumeBoot, 0L);
         devCtx->SuspendDrainStatus = STATUS_SUCCESS;
         UkeWifiDiscardPendingLoss(devCtx);
         InterlockedExchange(&devCtx->TaskAbortRequested, 0L);
@@ -5153,7 +5165,21 @@ extern "C" NTSTATUS UkeWifiOnSelfManagedIoRestart(_In_ WDFDEVICE Device)
     InterlockedExchange(&ctx->Suspending, 0L);
     UkeWifiResumeCmdWorkItem(Device);
     if (ctx->ResumeBootNeeded) {
-        status = UkeWifiScheduleStart(ctx);
+        if (UkeWifiShouldDeferResumeBoot(1, InterlockedCompareExchange(&ctx->DisplayOff, 0L, 0L))) {
+            InterlockedExchange(&ctx->DeferredResumeBoot, 1L);
+            /* Dekker re-check against concurrent UkeWifiDisplayChanged(0). */
+            if (InterlockedCompareExchange(&ctx->DisplayOff, 0L, 0L) == 0L &&
+                InterlockedExchange(&ctx->DeferredResumeBoot, 0L) != 0L) {
+                status = UkeWifiScheduleStart(ctx);
+            } else {
+                UkeWpssWifiWriteDiag(L"WifiResumeDeferred", 1U);
+                UkeWpssRecord(Device, UkeLogRestart, (ULONG)ctx->AdapterGeneration, (ULONG)STATUS_PENDING);
+                return STATUS_SUCCESS;
+            }
+        } else {
+            InterlockedExchange(&ctx->DeferredResumeBoot, 0L);
+            status = UkeWifiScheduleStart(ctx);
+        }
     }
     UkeWpssRecord(Device, UkeLogRestart, (ULONG)ctx->AdapterGeneration, (ULONG)status);
     return status;
@@ -5173,6 +5199,7 @@ extern "C" NTSTATUS UkeWifiOnD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Tar
     KIRQL irql;
     NTSTATUS status;
     InterlockedExchange(&ctx->D0Suspended, 1L);
+    InterlockedExchange(&ctx->DeferredResumeBoot, 0L);
     UkeWifiDrainPendingCmds(ctx);
     status = UkeWifiQuiesceCmdWorkItem(Device,
         UkeWifiRemainingMs(deadline, UKE_WPSS_D0EXIT_QUIESCE_TIMEOUT_MS));

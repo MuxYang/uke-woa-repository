@@ -139,3 +139,43 @@ static inline int UkeWifiAbortMatches(unsigned int message, unsigned int oid,
     return (original == message || original == oid) &&
            transaction == originalTransaction && port == originalPort;
 }
+
+/* Retain contiguous DMA/PT pools across S0Idle D3 exits so runtime memory
+ * fragmentation cannot fail re-allocation on resume. ReleaseHardware, cleanup,
+ * surprise removal, and unconfirmed-DMA quarantine always free or quarantine. */
+static inline int UkeWpssShouldRetainDmaPools(int quarantineDma, int d0Exited, int surprise)
+{
+    return (!quarantineDma && d0Exited && !surprise) ? 1 : 0;
+}
+
+/* Defer automatic PIL/SMMU rebuild when the device bounces back to D0 while
+ * the screen is still off in Disconnected Standby; UkeWifiDisplayChanged
+ * resumes it immediately on display-on. */
+static inline int UkeWifiShouldDeferResumeBoot(int resumeNeeded, int displayOff)
+{
+    return (resumeNeeded && displayOff) ? 1 : 0;
+}
+
+/* Skip WCN6750 cold-boot RF calibration on D3->D0 resume only after a prior
+ * boot completed calibration and no skip-cal boot has fallen back or failed. */
+static inline int UkeWpssShouldSkipColdCal(
+    int optEnabled,
+    int coldCalDone,
+    int fallbackLatched,
+    int isResume
+)
+{
+    return (optEnabled && coldCalDone && !fallbackLatched && isResume) ? 1 : 0;
+}
+
+/* Adaptive QMI wait poll step: poll fast during initial window, then back off
+ * to reduce timer wakeups during multi-second calibration waits. */
+static inline unsigned int UkeQmiPollStepUs(
+    unsigned long long elapsedUs,
+    unsigned int fastStepUs,
+    unsigned int slowStepUs,
+    unsigned long long backoffAfterUs
+)
+{
+    return (elapsedUs < backoffAfterUs) ? fastStepUs : slowStepUs;
+}
