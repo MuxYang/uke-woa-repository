@@ -216,10 +216,11 @@ typedef struct _UKE_WIFI_CSA_INFO {
     UINT8  OperatingClass;     /* ECSA operating class (0 for legacy CSA) */
     UINT8  NewChannel;         /* Target IEEE 802.11 channel number */
     UINT8  Count;              /* TBTTs until switch (0 or 1 => switch immediately) */
-    UINT8  NewBwMhz;           /* 0 = unspecified, else 20/40/80 */
+    UINT8  NewBwMhz;           /* 0 = unspecified, else 20/40/80/160 */
     UINT8  Reserved0;
     UINT32 NewFreqMhz;         /* Resolved target primary frequency in MHz */
     UINT32 NewCenter1Mhz;      /* Resolved center1 frequency in MHz (0 if unspecified) */
+    UINT32 NewCenter2Mhz;      /* Resolved 160 MHz center frequency in MHz (0 if not 160) */
 } UKE_WIFI_CSA_INFO;
 
 /* Frequency / Channel / Band / Signal conversions */

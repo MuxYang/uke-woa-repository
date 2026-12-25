@@ -24,20 +24,30 @@ static inline unsigned int UkeWpssIpccRoute(unsigned int id, int lpassArmed)
 
 static inline unsigned int UkeWpssPollDelayEx(unsigned int *empty,
                                               int connected, int work,
-                                              int activity, int outstanding,
+                                              int activity, int txOutstanding,
+                                              int controlPending,
                                               int disconnectedRetry,
                                               int displayOff)
 {
-    if (work || activity || outstanding || !connected) {
+    int activeImmediate = (connected && (activity || txOutstanding) &&
+                           !controlPending) ? 1 : 0;
+
+    if (work || activeImmediate || !connected) {
         *empty = 0U;
     }
     if (work) {
         return UKE_WPSS_POLL_IMMEDIATE;
     }
+    /* A wake/IRQ or outstanding TX means completions/ACK progress are expected.
+     * Do not fall through to the 1.5 ms active tier here: with ring drains that
+     * are bounded to 64 descriptors per pass, that cadence caps bulk traffic. */
+    if (activeImmediate) {
+        return UKE_WPSS_POLL_IMMEDIATE;
+    }
     if (!connected) {
         return disconnectedRetry ? 100000U : 0U;
     }
-    if (!activity && !outstanding && *empty < 24U) {
+    if (!activity && !txOutstanding && *empty < 24U) {
         ++*empty;
     }
     if (*empty < 4U) {
@@ -58,5 +68,5 @@ static inline unsigned int UkeWpssPollDelay(unsigned int *empty,
                                           int disconnectedRetry)
 {
     return UkeWpssPollDelayEx(empty, connected, work, activity, outstanding,
-                              disconnectedRetry, 0);
+                              0, disconnectedRetry, 0);
 }

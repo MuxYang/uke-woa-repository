@@ -156,18 +156,19 @@ extern "C" {
 #define UKE_WMI_PEER_PARAM_NSS              0x05U
 #define UKE_WMI_PEER_PARAM_PHYMODE          0x0DU
 
-/* Verified QCA6750 WMI_PEER_ASSOC peer_flags (from send_peer_assoc_cmd_tlv) */
+/* Canonical QCA WMI_PEER_ASSOC peer_flags (qcacld / ath11k enum wmi_tlv_peer_flags) */
 #define UKE_WMI_PEER_FLAG_AUTH              0x00000001U
 #define UKE_WMI_PEER_FLAG_QOS               0x00000002U
 #define UKE_WMI_PEER_FLAG_NEED_PTK_4_WAY    0x00000004U
-#define UKE_WMI_PEER_FLAG_NEED_GTK_2_WAY    0x00000008U
+#define UKE_WMI_PEER_FLAG_NEED_GTK_2_WAY    0x00000010U
 #define UKE_WMI_PEER_FLAG_HE                0x00000400U
 #define UKE_WMI_PEER_FLAG_HT                0x00001000U
 #define UKE_WMI_PEER_FLAG_40MHZ             0x00002000U
-#define UKE_WMI_PEER_FLAG_LDPC              0x00008000U
-#define UKE_WMI_PEER_FLAG_VHT               0x00200000U
-#define UKE_WMI_PEER_FLAG_80MHZ             0x00800000U
-#define UKE_WMI_PEER_FLAG_PMF               0x02000000U
+#define UKE_WMI_PEER_FLAG_LDPC              0x00010000U
+#define UKE_WMI_PEER_FLAG_VHT               0x02000000U
+#define UKE_WMI_PEER_FLAG_80MHZ             0x04000000U
+#define UKE_WMI_PEER_FLAG_160MHZ            0x40000000U
+#define UKE_WMI_PEER_FLAG_PMF               0x08000000U
 
 /* Verified QCA6750 WMI_CIPHER_* & key_flags (from wlan_crypto_cipher_to_wmi_cipher / send_setup_install_key_cmd_tlv) */
 #define UKE_WMI_CIPHER_NONE                 0U
@@ -789,7 +790,7 @@ typedef struct _UKE_WMI_PEER_ASSOC_PARAMS {
     UINT32 HeCapInfoExt;    /* HE MAC Cap Info bytes [4..5] */
     UINT32 HeCapPhyInfo[3]; /* HE PHY Cap Info bytes [0..10] packed into 3 u32s */
     UINT32 HeOps;           /* HE Operation params */
-    UINT32 HeMcsCount;      /* 1 for <=80 MHz */
+    UINT32 HeMcsCount;      /* 1 for <=80 MHz, 2 for 160 MHz (80 + 160 MCS entries) */
     UINT32 HeRxMcsMap;      /* e.g. 0x0000FFFA (2x2 MCS 0-11) */
     UINT32 HeTxMcsMap;      /* e.g. 0x0000FFFA (2x2 MCS 0-11) */
 } UKE_WMI_PEER_ASSOC_PARAMS;
@@ -816,10 +817,11 @@ typedef struct _UKE_WMI_STA_CONNECT_PARAMS {
     UINT8  IsMfp;           /* 1 = 802.11w Protected Management Frames enabled */
     UINT8  ApHasVht;        /* 1 = AP advertised VHT Capabilities (IE 191) */
     UINT8  ApHasHe;         /* 1 = AP advertised HE Capabilities (Ext IE 255/35) */
-    UINT8  ApBwMhz;         /* 0/20/40/80 MHz parsed from AP HT/VHT/HE Op IEs */
+    UINT8  ApBwMhz;         /* 0/20/40/80/160 MHz parsed from AP HT/VHT/HE Op IEs */
     UINT8  Ssid[32];
     UINT32 ChanFreqMhz;
     UINT32 CenterFreq1Mhz;  /* 0 = same as ChanFreqMhz */
+    UINT32 CenterFreq2Mhz;  /* 0 = none; 160 MHz center for HE160/VHT160 */
     UINT32 ApPhyMode;       /* 0 = auto, or UKE_WMI_PHYMODE_* */
     UINT32 ApVhtCaps;
     UINT32 ApHeMacInfo;
@@ -840,6 +842,7 @@ typedef struct _UKE_WMI_STA_CONNECT_RESULT {
     UINT32 ConnectStep;
     UINT32 NegotiatedPhyMode;
     UINT32 NegotiatedCenterFreq1Mhz;
+    UINT32 NegotiatedCenterFreq2Mhz;
     UINT32 NegotiatedLinkSpeedKbps;
     UINT16 AuthStatus;
     UINT16 AssocStatus;
@@ -1071,7 +1074,8 @@ typedef struct _UKE_WMI_STA_CSA_PARAMS {
     UINT16 AssocId;
     UINT32 NewChanFreqMhz;
     UINT32 NewCenter1Mhz;   /* 0 = auto-compute from CurrentPhyMode & NewChanFreqMhz */
-    UINT32 NewBwMhz;        /* 0 = auto, or 20/40/80 */
+    UINT32 NewCenter2Mhz;   /* 0 = auto; 160 MHz center for HE160/VHT160 */
+    UINT32 NewBwMhz;        /* 0 = auto, or 20/40/80/160 */
     UINT32 CurrentPhyMode;  /* Current negotiated UKE_WMI_PHYMODE_* */
     UINT32 BeaconInterval;
     UINT32 HeOps;
@@ -1085,6 +1089,7 @@ typedef struct _UKE_WMI_STA_CSA_RESULT {
     UINT32 WmiError;
     UINT32 NewChanFreqMhz;
     UINT32 NewCenter1Mhz;
+    UINT32 NewCenter2Mhz;
     UINT32 NewPhyMode;
     UINT32 NewLinkSpeedKbps;
 } UKE_WMI_STA_CSA_RESULT;

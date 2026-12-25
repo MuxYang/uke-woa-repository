@@ -7,7 +7,11 @@
 
 ## Verification
 
-Host tests pass; PnP status 0 (2.0.34.0); 5 GHz WPA3-Personal (H2E) 1201 Mbps link, DFS/CSA handling, and WDI scan/close lifecycle verified on device. 2.4 GHz A/B and multi-day soak tests remain open.
+Host tests pass (3282 assertions); PnP status 0 (2.0.37.34); merged PR #41 (HE160) plus PR #44 (D3/skip-cal) build; 5 GHz HE160 2401 Mbps link and DFS/CSA handling including 160 MHz restart remain hardware-verified; 2.4 GHz A/B and multi-day soak tests remain open.
+
+## 5 GHz HE160 / VHT160
+
+The 5 GHz band advertises 20/40/80/160 MHz, includes channels 120/124/128 for the 100-128 MHz 160 MHz block, and raises the adapter link-layer ceiling to 2.401 Gbps. AP HT/VHT/HE Operation IEs are decoded for both common 160 MHz center encodings (`width=1` with primary-80 CCFS0 + 160 CCFS1, or `width=2` with 160 CCFS0). Connection, scan, VDEV restart, and CSA paths carry `CenterFreq2Mhz`; HE160 uses WMI phymode 20, canonical QCA peer flags (`80MHZ=0x04000000`, `160MHZ=0x40000000`), and two HE-MCS entries (80 MHz + 160 MHz).
 
 ## WPSS power lifecycle
 

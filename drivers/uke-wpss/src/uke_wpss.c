@@ -5407,7 +5407,7 @@ NTSTATUS UkeWpssWifiBootStack(_In_ WDFDEVICE Device)
 
     {
         const UKE_WPSS_DIAG_DWORD fresh[] = {
-            { L"WifiDriverVer", 0x02002511U },
+            { L"WifiDriverVer", 0x02002522U },
             { L"WifiInstanceLo", (ULONG)ctx->Instance },
             { L"WifiInstanceHi", (ULONG)(ctx->Instance >> 32U) },
             { L"WifiD0Number", ctx->Life.D0 },
@@ -5959,6 +5959,7 @@ NTSTATUS UkeWpssWifiTransmitEthFrame(
     UINT16 astIdx = 0U;
     UINT8 cacheSetNum = 0U;
     UINT8 searchType = UKE_DP_TX_SEARCH_NORMAL;
+    BOOLEAN wasTxIdle = FALSE;
 
     if (OutTxCookie != NULL) {
         *OutTxCookie = 0U;
@@ -5993,6 +5994,7 @@ NTSTATUS UkeWpssWifiTransmitEthFrame(
         cacheSetNum = (UINT8)(peer.AstHash & 0x0FU);
     }
 
+    wasTxIdle = (ctx->DpState->TxOutstanding == 0U) ? TRUE : FALSE;
     dpRc = UkeDpTransmitEthFrameEx(
         ctx->DpState,
         VdevId,
@@ -6007,7 +6009,12 @@ NTSTATUS UkeWpssWifiTransmitEthFrame(
     );
     KeReleaseSpinLock(&ctx->DpTxLock, oldIrql);
 
-    if (dpRc == UKE_DP_OK || dpRc == UKE_DP_ERR_TX_RING_FULL || dpRc == UKE_DP_ERR_NO_TX_SLOTS) {
+    /* Wake the poll thread on the 0->1 TX outstanding transition only. While
+     * outstanding is non-zero, the fast poll loop drains completions; setting
+     * the wake event for every packet creates a context-switch/lock storm that
+     * dominates the bulk TX CPU path. */
+    if ((dpRc == UKE_DP_OK && wasTxIdle) ||
+        dpRc == UKE_DP_ERR_TX_RING_FULL || dpRc == UKE_DP_ERR_NO_TX_SLOTS) {
         UkeWifiSignalPoll(Device);
     }
     if (dpRc == UKE_DP_OK) {

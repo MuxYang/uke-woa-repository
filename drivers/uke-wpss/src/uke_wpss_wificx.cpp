@@ -238,6 +238,7 @@ typedef struct _UKE_WIFI_DEV_CTX {
     UINT8               ConnectedBssid[6];
     UINT32              ConnectedFreqMhz;
     UINT32              ConnectedCenter1Mhz;
+    UINT32              ConnectedCenter2Mhz;
     UINT32              ConnectedChannel;
     UINT32              ConnectedBandId;
     UINT32              ConnectedPhyMode;
@@ -259,6 +260,7 @@ typedef struct _UKE_WIFI_DEV_CTX {
     UINT8               CsaCount;
     UINT32              CsaTargetFreqMhz;
     UINT32              CsaTargetCenter1Mhz;
+    UINT32              CsaTargetCenter2Mhz;
     UINT64              CsaDetectedUs;
     WDI_AUTH_ALGORITHM  ConnectedAuthAlgo;
     WDI_CIPHER_ALGORITHM ConnectedUnicastCipher;
@@ -539,6 +541,7 @@ static VOID UkeWifiClearConnectionState(
     RtlZeroMemory(DevCtx->ConnectedBssid, 6U);
     DevCtx->ConnectedFreqMhz = 0U;
     DevCtx->ConnectedCenter1Mhz = 0U;
+    DevCtx->ConnectedCenter2Mhz = 0U;
     DevCtx->ConnectedChannel = 0U;
     DevCtx->ConnectedBandId = 0U;
     DevCtx->ConnectedPhyMode = 0U;
@@ -559,6 +562,7 @@ static VOID UkeWifiClearConnectionState(
     DevCtx->CsaWorkQueued = FALSE;
     DevCtx->CsaTargetFreqMhz = 0U;
     DevCtx->CsaTargetCenter1Mhz = 0U;
+    DevCtx->CsaTargetCenter2Mhz = 0U;
     DevCtx->CsaCount = 0U;
     KeReleaseSpinLock(&DevCtx->StateLock, oldIrql);
 
@@ -1028,6 +1032,7 @@ static VOID UkeWifiRecordCsaIfApplicable(
         DevCtx->CsaPending          = TRUE;
         DevCtx->CsaTargetFreqMhz    = Csa->NewFreqMhz;
         DevCtx->CsaTargetCenter1Mhz = Csa->NewCenter1Mhz;
+        DevCtx->CsaTargetCenter2Mhz = Csa->NewCenter2Mhz;
         DevCtx->CsaTargetBwMhz      = Csa->NewBwMhz;
         DevCtx->CsaCount            = Csa->Count;
         DevCtx->CsaDetectedUs       = NowUs;
@@ -1433,7 +1438,7 @@ static VOID UkeWifiPollThreadMain(_In_ PVOID StartContext)
 
         BOOLEAN displayOff = InterlockedCompareExchange(&devCtx->DisplayOff, 0L, 0L) != 0L;
         unsigned int delay = UkeWpssPollDelayEx(&empty, isConnected, work != 0U, activity != 0,
-                                                txOutstanding || controlBusy || csaPending || retry,
+                                                txOutstanding, controlBusy || csaPending,
                                                 retry, displayOff ? 1 : 0);
         LARGE_INTEGER timeout;
         timeout.QuadPart = -(LONGLONG)delay;
@@ -2807,6 +2812,8 @@ static VOID UkeWifiHandleTaskConnect(_In_ PUKE_WIFI_DEV_CTX DevCtx, _In_ const U
     UkeWpssWifiWriteDiag(L"WifiConnStep", connRes->ConnectStep);
     UkeWpssWifiWriteDiag(L"WifiConnFreq", targetBss->FreqMhz);
     UkeWpssWifiWriteDiag(L"WifiConnCenter1", connRes->NegotiatedCenterFreq1Mhz);
+    UkeWpssWifiWriteDiag(L"WifiConnCenter2", connRes->NegotiatedCenterFreq2Mhz);
+    UkeWpssWifiWriteDiag(L"WifiConnBwMhz", (ULONG)connParams->ApBwMhz);
     UkeWpssWifiWriteDiag(L"WifiConnPhyMode", connRes->NegotiatedPhyMode);
     UkeWpssWifiWriteDiag(L"WifiConnLinkKbps", connRes->NegotiatedLinkSpeedKbps);
     if (wmiErr == UKE_WMI_OK) {
@@ -2832,6 +2839,7 @@ static VOID UkeWifiHandleTaskConnect(_In_ PUKE_WIFI_DEV_CTX DevCtx, _In_ const U
         DevCtx->ConnectedCenter1Mhz      = (connRes->NegotiatedCenterFreq1Mhz != 0U)
             ? connRes->NegotiatedCenterFreq1Mhz
             : targetBss->FreqMhz;
+        DevCtx->ConnectedCenter2Mhz      = connRes->NegotiatedCenterFreq2Mhz;
         DevCtx->ConnectedChannel         = targetBss->Channel;
         DevCtx->ConnectedBandId          = targetBss->BandId;
         DevCtx->ConnectedPhyMode         = connRes->NegotiatedPhyMode;
@@ -3368,6 +3376,7 @@ static VOID UkeWifiHandleInternalCsaSwitch(_In_ PUKE_WIFI_DEV_CTX DevCtx, _In_ W
         csaP.AssocId        = DevCtx->ConnectedAssocId;
         csaP.NewChanFreqMhz = DevCtx->CsaTargetFreqMhz;
         csaP.NewCenter1Mhz  = DevCtx->CsaTargetCenter1Mhz;
+        csaP.NewCenter2Mhz  = DevCtx->CsaTargetCenter2Mhz;
         csaP.NewBwMhz       = (UINT32)DevCtx->CsaTargetBwMhz;
         csaP.CurrentPhyMode = DevCtx->ConnectedPhyMode;
         csaP.BeaconInterval = DevCtx->ConnectedBeaconInterval;
@@ -3426,6 +3435,7 @@ static VOID UkeWifiHandleInternalCsaSwitch(_In_ PUKE_WIFI_DEV_CTX DevCtx, _In_ W
             stillSameAp                   = TRUE;
             DevCtx->ConnectedFreqMhz      = csaP.NewChanFreqMhz;
             DevCtx->ConnectedCenter1Mhz   = csaRes.NewCenter1Mhz;
+            DevCtx->ConnectedCenter2Mhz   = csaRes.NewCenter2Mhz;
             DevCtx->ConnectedChannel      = newCh;
             DevCtx->ConnectedBandId       = newBand;
             DevCtx->ConnectedPhyMode      = csaRes.NewPhyMode;
@@ -3446,6 +3456,7 @@ static VOID UkeWifiHandleInternalCsaSwitch(_In_ PUKE_WIFI_DEV_CTX DevCtx, _In_ W
         UkeWpssWifiWriteDiag(L"WifiCsaCount", (ULONG)csaNum);
         UkeWpssWifiWriteDiag(L"WifiConnFreq", csaP.NewChanFreqMhz);
         UkeWpssWifiWriteDiag(L"WifiConnCenter1", csaRes.NewCenter1Mhz);
+        UkeWpssWifiWriteDiag(L"WifiConnCenter2", csaRes.NewCenter2Mhz);
         UkeWpssWifiWriteDiag(L"WifiConnPhyMode", csaRes.NewPhyMode);
         UkeWpssWifiWriteDiag(L"WifiConnLinkKbps", newLinkKbps);
 
@@ -4486,7 +4497,7 @@ static NTSTATUS NTAPI UkeWifiEvtCreateAdapter(
         return status;
     }
 
-    NET_ADAPTER_LINK_LAYER_CAPABILITIES_INIT(&llCaps, 1201000000ULL, 1201000000ULL);
+    NET_ADAPTER_LINK_LAYER_CAPABILITIES_INIT(&llCaps, 2401000000ULL, 2401000000ULL);
     NetAdapterSetLinkLayerCapabilities(adapter, &llCaps);
     NetAdapterSetLinkLayerMtuSize(adapter, 1500U);
 
@@ -4634,11 +4645,11 @@ static NTSTATUS UkeWifiRegisterCapabilities(_In_ WDFDEVICE Device)
         return status;
     }
 
-    /* 3. Band Capabilities (2.4 GHz ch 1..13 + 5 GHz standard 20/40/80 MHz channels, Wi-Fi 6 HE enabled) */
+    /* 3. Band Capabilities (2.4 GHz ch 1..13 + 5 GHz 20/40/80/160 MHz channels, Wi-Fi 6 HE enabled) */
     static WDI_PHY_TYPE kPhy24[] = { WDI_PHY_TYPE_HRDSSS, WDI_PHY_TYPE_ERP, WDI_PHY_TYPE_HT, WDI_PHY_TYPE_HE };
     static WDI_PHY_TYPE kPhy50[] = { WDI_PHY_TYPE_OFDM, WDI_PHY_TYPE_HT, WDI_PHY_TYPE_VHT, WDI_PHY_TYPE_HE };
     static UINT32 kBw24[] = { 20U, 40U };
-    static UINT32 kBw50[] = { 20U, 40U, 80U };
+    static UINT32 kBw50[] = { 20U, 40U, 80U, 160U };
     static WDI_CHANNEL_MAPPING_ENTRY kChan24[] = {
         {  1U, 2412U }, {  2U, 2417U }, {  3U, 2422U }, {  4U, 2427U },
         {  5U, 2432U }, {  6U, 2437U }, {  7U, 2442U }, {  8U, 2447U },
@@ -4649,7 +4660,8 @@ static NTSTATUS UkeWifiRegisterCapabilities(_In_ WDFDEVICE Device)
         {  36U, 5180U }, {  40U, 5200U }, {  44U, 5220U }, {  48U, 5240U },
         {  52U, 5260U }, {  56U, 5280U }, {  60U, 5300U }, {  64U, 5320U },
         { 100U, 5500U }, { 104U, 5520U }, { 108U, 5540U }, { 112U, 5560U },
-        { 116U, 5580U }, { 132U, 5660U }, { 136U, 5680U }, { 140U, 5700U },
+        { 116U, 5580U }, { 120U, 5600U }, { 124U, 5620U }, { 128U, 5640U },
+        { 132U, 5660U }, { 136U, 5680U }, { 140U, 5700U },
         { 149U, 5745U }, { 153U, 5765U }, { 157U, 5785U }, { 161U, 5805U },
         { 165U, 5825U },
     };
