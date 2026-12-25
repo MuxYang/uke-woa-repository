@@ -328,20 +328,3 @@ static inline uke_u32 UkePpmCsEdge(uke_bool isS0, uke_bool wasActive, uke_bool e
 {
     return (!isS0 || wasActive == entering) ? 0U : (entering ? 1U : 2U);
 }
-
-/* A dimmed display, AC, UPS and incomplete initial notifications all
- * leave the ordinary OS policy in effect. This is not a DRIPS signal. */
-#define UKE_PPM_DISPLAY_OFF 1U
-#define UKE_PPM_ON_BATTERY  2U
-
-static inline uke_bool UkePpmBudgetActive(uke_u32 flags)
-{
-    return flags == (UKE_PPM_DISPLAY_OFF | UKE_PPM_ON_BATTERY);
-}
-
-static inline uke_u32 UkePpmBudgetLimit(const UKE_EPSS_DOMAIN_TABLE *hw,
-    uke_u32 flags)
-{
-    return UkePpmBudgetActive(flags) && hw->Source == UKE_EPSS_LUT_SOURCE_HW ?
-        hw->LowestNonlinearFreqMhz : hw->HighestFreqMhz;
-}
