@@ -251,6 +251,13 @@ BOOLEAN UkeUfsDmePeerGet(_In_ PUKE_UFS_EXTENSION Ext, _In_ ULONG Attr, _In_ ULON
     return UkeUfsSendUic(Ext, UFS_UIC_DME_PEER_GET, arg1, 0u, 0u, NULL, Val, AtPassive);
 }
 
+VOID UkeUfsRecordAhitFault(_In_ PUKE_UFS_EXTENSION Ext) {
+    BOOLEAN armed = Ext->AhitActive ||
+                    ((UkeUfsRegRead(Ext, UFS_REG_CAP) & UFS_CAP_AH8) != 0u &&
+                     UkeUfsRegRead(Ext, UFS_REG_AHIT) != 0u);
+    UkeUfsLatchAhitFallback(armed, &Ext->AhitFallbackDisabled, &Ext->Diag.AhitErrorCount);
+}
+
 BOOLEAN UkeUfsDisableAhit(_In_ PUKE_UFS_EXTENSION Ext) {
     if ((UkeUfsRegRead(Ext, UFS_REG_CAP) & UFS_CAP_AH8) != 0u &&
         (Ext->AhitActive || UkeUfsRegRead(Ext, UFS_REG_AHIT) != 0u)) {
@@ -496,15 +503,16 @@ BOOLEAN UkeUfsSendTaskMgmt(
     _In_ UCHAR TmFunc,
     _In_ UCHAR TargetTaskTag
 ) {
-    uint8_t ocs = 0xFFu;
-    uint8_t svc = 0xFFu;
     UCHAR tag;
 
     if (!Ext->AdapterReady || Ext->InReset || Ext->ControllerStopped || Ext->RecoveryPending ||
         Ext->MmioBase == NULL || Ext->Utmrl == NULL || Lun >= 8u) {
         return FALSE;
     }
-    if ((UkeUfsRegRead(Ext, UFS_REG_UTMRLDBR) & 1u) != 0u) {
+    UkeUfsRecordAhitFault(Ext);
+    if (!UkeUfsDisableAhit(Ext) ||
+        (UkeUfsRegRead(Ext, UFS_REG_HCS) & UFS_HCS_UTMRLRDY) == 0u ||
+        (UkeUfsRegRead(Ext, UFS_REG_UTMRLDBR) & 1u) != 0u) {
         return FALSE;
     }
     tag = (UCHAR)(0xC0u | (Ext->NextTaskTag++ & 0x1Fu));
@@ -513,6 +521,13 @@ BOOLEAN UkeUfsSendTaskMgmt(
     UkeUfsRegWrite(Ext, UFS_REG_IS, UFS_IS_UTMRCS);
     UkeUfsMemBarrier();
     UkeUfsRegWrite(Ext, UFS_REG_UTMRLDBR, 1u);
+    return TRUE;
+}
+
+/* StartIoLock serializes the single TM slot. Let the ISR run during polling. */
+BOOLEAN UkeUfsWaitTaskMgmt(_In_ PUKE_UFS_EXTENSION Ext) {
+    uint8_t ocs = 0xFFu;
+    uint8_t svc = 0xFFu;
     if (!UkeUfsPollReg(Ext, UFS_REG_UTMRLDBR, 1u, 0u, 100u, NULL, FALSE)) {
         UkeUfsRegWrite(Ext, UFS_REG_UTMRLCLR, ~1u);
         (VOID)UkeUfsDrainDoorbell(Ext, UFS_REG_UTMRLDBR, 1u, 5000u);

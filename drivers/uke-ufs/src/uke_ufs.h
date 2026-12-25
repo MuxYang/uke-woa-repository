@@ -81,7 +81,8 @@ typedef struct _UKE_UFS_TELEMETRY {
 #define UKE_UFS_TELEMETRY_MAGIC   0x5346554Bu /* 'KUFS' */
 #define UKE_UFS_TELEMETRY_VERSION 2u
 C_ASSERT(sizeof(UKE_UFS_TELEMETRY) == 128u);
-C_ASSERT(sizeof(UKE_UFS_RUNTIME_DIAG) == 216u);
+C_ASSERT(offsetof(UKE_UFS_RUNTIME_DIAG, TimeoutEscalationCount) == 216u);
+C_ASSERT(sizeof(UKE_UFS_RUNTIME_DIAG) == 256u);
 
 typedef struct _UKE_UFS_SRB_EXT {
     UCHAR   Slot;
@@ -139,6 +140,7 @@ typedef struct _UKE_UFS_EXTENSION {
 
     /* Normal mode slot ownership is shared with the ISR under InterruptLock. */
     volatile uint32_t   ActiveSlotMask;
+    ULONG               ConsecutiveTimeoutResets; /* Only ISR completion proves forward progress. */
     volatile BOOLEAN    InternalSlotBusy;
     UCHAR               NextTaskTag;
     UCHAR               Reserved2[2];
@@ -158,12 +160,14 @@ VOID UkeUfsSanitizeConfig(_In_ PUKE_UFS_EXTENSION Ext);
 VOID UkeUfsReadConfig(_In_ PUKE_UFS_EXTENSION Ext);
 VOID UkeUfsSaveTelemetry(_In_ PUKE_UFS_EXTENSION Ext, _In_ BOOLEAN AtPassive);
 BOOLEAN UkeUfsCanWriteLun(_In_ PUKE_UFS_EXTENSION Ext, _In_ UCHAR Lun);
+VOID UkeUfsRecordAhitFault(_In_ PUKE_UFS_EXTENSION Ext);
 BOOLEAN UkeUfsDisableAhit(_In_ PUKE_UFS_EXTENSION Ext);
 VOID UkeUfsReadUicErrors(_In_ PUKE_UFS_EXTENSION Ext, _Out_ UKE_UFS_UIC_ERRORS* Errors);
 BOOLEAN UkeUfsWaitDoorbell(_In_ PUKE_UFS_EXTENSION Ext, _In_ ULONG Mask, _In_ ULONG TimeoutUs);
 BOOLEAN UkeUfsStopController(_In_ PUKE_UFS_EXTENSION Ext);
 BOOLEAN UkeUfsSyncCacheLun(_In_ PUKE_UFS_EXTENSION Ext, _In_ UCHAR Lun);
 BOOLEAN UkeUfsSendTaskMgmt(_In_ PUKE_UFS_EXTENSION Ext, _In_ UCHAR Lun, _In_ UCHAR TmFunc, _In_ UCHAR TargetTaskTag);
+BOOLEAN UkeUfsWaitTaskMgmt(_In_ PUKE_UFS_EXTENSION Ext);
 ULONG UkeUfsRpmbGetInfo(_In_ PUKE_UFS_EXTENSION Ext, _Out_ UKE_UFS_RPMB_INFO_DATA* OutInfo);
 ULONG UkeUfsRpmbReadFrames(
     _In_ PUKE_UFS_EXTENSION Ext,

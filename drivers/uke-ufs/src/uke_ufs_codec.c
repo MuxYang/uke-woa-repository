@@ -441,6 +441,36 @@ uint32_t UkeUfsRuntimeAhit(uint32_t cap, uint32_t idleMs, uint8_t dumpMode, uint
     return dumpMode || fallbackDisabled ? 0u : UkeUfsEncodeAhit(cap, idleMs);
 }
 
+void UkeUfsLatchAhitFallback(uint8_t armed, uint8_t* fallbackDisabled, uint64_t* errorCount) {
+    /* A timeout, a pending ISR fault and a failed TM can describe the same event. */
+    if (armed && !*fallbackDisabled) {
+        *fallbackDisabled = 1u;
+        ++*errorCount;
+    }
+}
+
+int UkeUfsTransferListHealthy(uint32_t hcs, uint32_t isVal, uint32_t ieVal, uint32_t utrlrsr) {
+    const uint32_t ready = UFS_HCS_DP | UFS_HCS_UTRLRDY;
+    return (utrlrsr & 1u) != 0u && (hcs & ready) == ready &&
+           ieVal == UFS_IE_RUNTIME_MASK &&
+           (isVal & (UFS_IS_FATAL_ERRORS | UFS_IS_UTPES | UFS_IS_UE)) == 0u;
+}
+
+int UkeUfsShouldEscalateReset(
+    uint32_t hcs,
+    uint32_t isVal,
+    uint32_t ieVal,
+    uint32_t utrlrsr,
+    uint32_t activeMask,
+    uint32_t dbrBeforeClear,
+    uint32_t consecutiveTimeouts
+) {
+    /* Only the untouched pre-TM sample can establish a missed completion. */
+    return !UkeUfsTransferListHealthy(hcs, isVal, ieVal, utrlrsr) ||
+           (isVal & UFS_IS_UTRCS) != 0u || (activeMask & ~dbrBeforeClear) != 0u ||
+           consecutiveTimeouts >= 1u;
+}
+
 void UkeUfsCaptureResetSlots(void* slots[UFS_MAX_TRD_SLOTS], volatile uint32_t* activeMask,
                              volatile uint8_t* internalBusy, UKE_UFS_CAPTURED_SRBS* captured) {
     uint32_t i;

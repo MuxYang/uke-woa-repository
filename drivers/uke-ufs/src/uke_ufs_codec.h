@@ -58,6 +58,18 @@ typedef struct _UKE_UFS_RECOVERY_STEP {
 
 UKE_UFS_RECOVERY_STEP UkeUfsRecoveryStep(uint32_t attempt, uint32_t configuredSkipHs, uint8_t fallbackDisabled);
 uint32_t UkeUfsRuntimeAhit(uint32_t cap, uint32_t idleMs, uint8_t dumpMode, uint8_t fallbackDisabled);
+void UkeUfsLatchAhitFallback(uint8_t armed, uint8_t* fallbackDisabled, uint64_t* errorCount);
+int UkeUfsTransferListHealthy(uint32_t hcs, uint32_t isVal, uint32_t ieVal, uint32_t utrlrsr);
+
+int UkeUfsShouldEscalateReset(
+    uint32_t hcs,
+    uint32_t isVal,
+    uint32_t ieVal,
+    uint32_t utrlrsr,
+    uint32_t activeMask,
+    uint32_t dbrBeforeClear,
+    uint32_t consecutiveTimeouts
+);
 
 typedef struct _UKE_UFS_CAPTURED_SRBS {
     void* Srbs[UFS_MAX_TRD_SLOTS];
