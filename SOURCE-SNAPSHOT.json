@@ -551,18 +551,18 @@
     },
     {
       "path": "drivers/uke-bt/src/uke_bt.c",
-      "size": 114434,
-      "sha256": "000655569b94843dcf0a880722b3ea774bf29df544147678cd698b601c6f679f"
+      "size": 124294,
+      "sha256": "052f014d488607b2fc9923c855e0e980281640ab00056a837615d6472960b067"
     },
     {
       "path": "drivers/uke-bt/src/uke_bt_proto.c",
-      "size": 25399,
-      "sha256": "18912b5917dab436a6bf219844984699ca1750ddb99c9d86b8c75e4e34d9f5e1"
+      "size": 28147,
+      "sha256": "0137b242c0bd034398a7ab74729f1c0b335f935ede9389a1a8e78cb296c34bba"
     },
     {
       "path": "drivers/uke-bt/src/uke_bt_proto.h",
-      "size": 10109,
-      "sha256": "3b6eac1d4dc4a09d5f402326bbb27ef381a962c2b3e676cf193f6437b8b9977a"
+      "size": 11121,
+      "sha256": "89023084b631c5e82dac04b2560dedebeb3e7b7e525e0ed46f75d92c5315eb6a"
     },
     {
       "path": "drivers/uke-bt/tests/Get-UkeBtStartup.ps1",
@@ -576,13 +576,13 @@
     },
     {
       "path": "drivers/uke-bt/tests/uke_bt_host_test.c",
-      "size": 40910,
-      "sha256": "badcc04ae7928e5312148b10f75b533873f5a6a6c5fe3797b99c14f50af1664a"
+      "size": 44607,
+      "sha256": "a64ca1bd80565c2bf31fb697dcb50cc0187d61ac23179004e2542ecc3fa9f5a1"
     },
     {
       "path": "drivers/uke-bt/uke_bt.inf",
       "size": 1394,
-      "sha256": "14d7d38fdf3849b305453343d9b14e3e8516204776fa66ac25fe30aba1836a93"
+      "sha256": "c2775155da9270fab25335138a53494f235b086d8f98e3a273631754c73a8b37"
     },
     {
       "path": "drivers/uke-camera/README.md",
