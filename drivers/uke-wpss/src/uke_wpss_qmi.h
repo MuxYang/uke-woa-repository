@@ -146,8 +146,19 @@ extern "C" {
 #define UKE_QMI_DEFAULT_TIMEOUT_MS      5000U
 #define UKE_QMI_FW_READY_GRACE_MS       500U
 #define UKE_QMI_COLD_CAL_TIMEOUT_MS     20000U
+#define UKE_QMI_WARM_READY_TIMEOUT_MS   500U
 #define UKE_QMI_CAL_READY_GRACE_MS      1500U
 #define UKE_QMI_POLL_STEP_US            500U
+#define UKE_QMI_CAL_POLL_STEP_US        5000U
+#define UKE_QMI_POLL_BACKOFF_AFTER_US   50000ULL
+
+#define UKE_QMI_BOOT_PHASE_START            1U
+#define UKE_QMI_BOOT_PHASE_HOST_CAP_CALDONE 2U
+#define UKE_QMI_BOOT_PHASE_WAIT_WARM_READY  3U
+#define UKE_QMI_BOOT_PHASE_WARM_READY_OK    4U
+#define UKE_QMI_BOOT_PHASE_FALLBACK_COLD    5U
+#define UKE_QMI_BOOT_PHASE_COLD_CAL_DONE    6U
+#define UKE_QMI_BOOT_PHASE_MISSION_OK       7U
 
 /* Status codes returned by UkeGlink* / UkeQrtr* / UkeQmi* APIs (0 = success) */
 #define UKE_QMI_OK                      0U
@@ -387,7 +398,8 @@ typedef struct _UKE_QMI_MISSION_PARAMS {
     const UKE_QMI_WLAN_CFG_PARAMS *WlanCfgOverride; /* NULL -> QCA6750 defaults */
     UINT8        HwDebug;
     UINT8        SkipColdBootCal;
-    UINT8        Reserved[2];
+    UINT8        CalDone;
+    UINT8        Reserved[1];
 } UKE_QMI_MISSION_PARAMS;
 
 /*
@@ -400,6 +412,7 @@ typedef struct _UKE_QMI_MISSION_HOOKS {
     UINT32 (*OnDeviceInfo)(void *HookCtx, const UKE_QMI_DEVICE_INFO *DevInfo);
     UINT32 (*OnFwReady)(void *HookCtx, const UKE_QMI_CAP_INFO *CapInfo, const UKE_QMI_DEVICE_INFO *DevInfo);
     UINT32 (*OnPreMissionMode)(void *HookCtx, const UKE_QMI_DEVICE_INFO *DevInfo);
+    void   (*OnBootPhase)(void *HookCtx, UINT32 Phase);
     void   *HookCtx;
 } UKE_QMI_MISSION_HOOKS;
 
@@ -420,6 +433,7 @@ typedef struct _UKE_QMI_DIAG {
     UINT16 HangEventLength;
     UINT16 CalDoneReceived;
     UINT32 MissionModeActive;
+    UINT32 ColdCalFallbackUsed;
 } UKE_QMI_DIAG;
 
 typedef struct _UKE_QMI_CTX {
@@ -534,6 +548,16 @@ void UkeQmiGetDefaultWlanCfgQca6750(UKE_QMI_WLAN_CFG_PARAMS *outCfg);
 
 /* Pure-C WLFW TLV payload builders/parsers (for unit tests & transport TX) */
 UINT32 UkeQmiEncodeIndRegisterReq(UINT8 *outTlv, UINT32 outCap, UINT32 *outLen);
+UINT32 UkeQmiEncodeHostCapReqEx(
+    UINT64 iovaStart,
+    UINT64 iovaSize,
+    UINT64 msaStart,
+    UINT64 msaSize,
+    UINT8 calDone,
+    UINT8 *outTlv,
+    UINT32 outCap,
+    UINT32 *outLen
+);
 UINT32 UkeQmiEncodeHostCapReq(
     UINT64 iovaStart,
     UINT64 iovaSize,
@@ -588,6 +612,14 @@ UINT32 UkeQmiInit(
 
 UINT32 UkeQmiOpenAndDiscover(UKE_QMI_CTX *qmi, UINT32 timeoutMs);
 UINT32 UkeQmiSendIndRegister(UKE_QMI_CTX *qmi);
+UINT32 UkeQmiSendHostCapEx(
+    UKE_QMI_CTX *qmi,
+    UINT64 iovaStart,
+    UINT64 iovaSize,
+    UINT64 msaStart,
+    UINT64 msaSize,
+    UINT8 calDone
+);
 UINT32 UkeQmiSendHostCap(
     UKE_QMI_CTX *qmi,
     UINT64 iovaStart,

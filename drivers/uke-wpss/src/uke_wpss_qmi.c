@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "uke_wpss_qmi_internal.h"
+#include "uke_wpss_lifecycle.h"
 
 /* =========================================================================
  * Layer 3: QMI TLV Codec & Pad 7 WLFW Encoders/Decoders (Spec 02 Sec 5)
@@ -243,11 +244,12 @@ UINT32 UkeQmiEncodeIndRegisterReq(UINT8 *outTlv, UINT32 outCap, UINT32 *outLen)
     return UKE_QMI_OK;
 }
 
-UINT32 UkeQmiEncodeHostCapReq(
+UINT32 UkeQmiEncodeHostCapReqEx(
     UINT64 iovaStart,
     UINT64 iovaSize,
     UINT64 msaStart,
     UINT64 msaSize,
+    UINT8 calDone,
     UINT8 *outTlv,
     UINT32 outCap,
     UINT32 *outLen
@@ -271,7 +273,7 @@ UINT32 UkeQmiEncodeHostCapReq(
     /* Spec 02 Sec 5.5B (WCN6750 skips 0x2D/0x2E and sends IOVA+MSA via TLV 0x1F) */
     UkeQmiTlvPutU32(&w, 0x10U, 1U);                         /* num_clients = 1 */
     UkeQmiTlvPutU8(&w, 0x14U, 1U);                          /* ddr_range_support = 1 */
-    UkeQmiTlvPutU8(&w, 0x1AU, 0U);                          /* cal_done = 0 */
+    UkeQmiTlvPutU8(&w, 0x1AU, (calDone != 0U) ? 1U : 0U);   /* cal_done */
     UkeQmiTlvPutRaw(&w, 0x1FU, ddrRanges, 48U);             /* host_ddr_range[3] */
     UkeQmiTlvPutU32(&w, 0x20U, UKE_QMI_HOST_BUILD_PRIMARY); /* host_build_type = 2 */
     UkeQmiTlvPutU32(&w, 0x2CU, 8U);                         /* ddr_type = 8 (LPDDR5, /memory/ddr_device_type on SM7675 uke) */
@@ -281,6 +283,19 @@ UINT32 UkeQmiEncodeHostCapReq(
     }
     *outLen = w.Pos;
     return UKE_QMI_OK;
+}
+
+UINT32 UkeQmiEncodeHostCapReq(
+    UINT64 iovaStart,
+    UINT64 iovaSize,
+    UINT64 msaStart,
+    UINT64 msaSize,
+    UINT8 *outTlv,
+    UINT32 outCap,
+    UINT32 *outLen
+)
+{
+    return UkeQmiEncodeHostCapReqEx(iovaStart, iovaSize, msaStart, msaSize, 0U, outTlv, outCap, outLen);
 }
 
 UINT32 UkeQmiEncodeBdfDownloadChunk(
@@ -858,12 +873,13 @@ UINT32 UkeQmiSendIndRegister(UKE_QMI_CTX *qmi)
     return UKE_QMI_OK;
 }
 
-UINT32 UkeQmiSendHostCap(
+UINT32 UkeQmiSendHostCapEx(
     UKE_QMI_CTX *qmi,
     UINT64 iovaStart,
     UINT64 iovaSize,
     UINT64 msaStart,
-    UINT64 msaSize
+    UINT64 msaSize,
+    UINT8 calDone
 )
 {
     UINT32 tlvLen = 0U;
@@ -873,11 +889,12 @@ UINT32 UkeQmiSendHostCap(
         return UKE_QMI_ERR_INVALID_PARAM;
     }
 
-    err = UkeQmiEncodeHostCapReq(
+    err = UkeQmiEncodeHostCapReqEx(
         (iovaStart != 0ULL) ? iovaStart : UKE_QMI_DEFAULT_IOVA_START,
         (iovaSize != 0ULL)  ? iovaSize  : UKE_QMI_DEFAULT_IOVA_SIZE,
         (msaStart != 0ULL)  ? msaStart  : UKE_QMI_DEFAULT_MSA_START,
         (msaSize != 0ULL)   ? msaSize   : UKE_QMI_DEFAULT_MSA_SIZE,
+        calDone,
         qmi->QmiTxBuf + UKE_QMI_HDR_SIZE,
         (UINT32)sizeof(qmi->QmiTxBuf) - UKE_QMI_HDR_SIZE,
         &tlvLen
@@ -891,6 +908,17 @@ UINT32 UkeQmiSendHostCap(
         return UkeQmiFail(qmi, 13U, err);
     }
     return UKE_QMI_OK;
+}
+
+UINT32 UkeQmiSendHostCap(
+    UKE_QMI_CTX *qmi,
+    UINT64 iovaStart,
+    UINT64 iovaSize,
+    UINT64 msaStart,
+    UINT64 msaSize
+)
+{
+    return UkeQmiSendHostCapEx(qmi, iovaStart, iovaSize, msaStart, msaSize, 0U);
 }
 
 UINT32 UkeQmiSendCap(UKE_QMI_CTX *qmi, UKE_QMI_CAP_INFO *outCap)
@@ -998,6 +1026,7 @@ UINT32 UkeQmiSendBdfDownload(
 static UINT32 UkeQmiWaitFwInitDone(UKE_QMI_CTX *qmi, UINT32 timeoutMs)
 {
     UINT64 fallbackUs = 0ULL;
+    UINT64 startUs;
     UINT64 deadlineUs;
     UINT32 effMs;
 
@@ -1006,9 +1035,13 @@ static UINT32 UkeQmiWaitFwInitDone(UKE_QMI_CTX *qmi, UINT32 timeoutMs)
     }
 
     effMs = (timeoutMs == 0U) ? qmi->TimeoutMs : timeoutMs;
-    deadlineUs = UkeGlinkNowUs(&qmi->Glink, fallbackUs) + ((UINT64)effMs * 1000ULL);
+    startUs = UkeGlinkNowUs(&qmi->Glink, fallbackUs);
+    deadlineUs = startUs + ((UINT64)effMs * 1000ULL);
 
     for (;;) {
+        UINT64 nowUs;
+        UINT64 elapsedUs;
+        UINT32 stepUs;
         UINT32 pollError = UkeQrtrPoll(&qmi->Qrtr);
         if (pollError != UKE_QMI_OK) {
             return UkeQmiFail(qmi, 20U, pollError);
@@ -1016,16 +1049,25 @@ static UINT32 UkeQmiWaitFwInitDone(UKE_QMI_CTX *qmi, UINT32 timeoutMs)
         if (qmi->Diag.FwInitDoneReceived != 0U || qmi->Diag.FwReadyReceived != 0U) {
             return UKE_QMI_OK;
         }
-        if (UkeGlinkNowUs(&qmi->Glink, fallbackUs) >= deadlineUs) {
+        nowUs = UkeGlinkNowUs(&qmi->Glink, fallbackUs);
+        if (nowUs >= deadlineUs) {
             return UkeQmiFail(qmi, 21U, UKE_QMI_ERR_FW_READY_TIMEOUT);
         }
-        UkeGlinkDelayStep(&qmi->Glink, UKE_QMI_POLL_STEP_US, &fallbackUs);
+        elapsedUs = (nowUs >= startUs) ? (nowUs - startUs) : 0ULL;
+        stepUs = UkeQmiPollStepUs(
+            elapsedUs,
+            UKE_QMI_POLL_STEP_US,
+            UKE_QMI_CAL_POLL_STEP_US,
+            UKE_QMI_POLL_BACKOFF_AFTER_US
+        );
+        UkeGlinkDelayStep(&qmi->Glink, stepUs, &fallbackUs);
     }
 }
 
 UINT32 UkeQmiRunColdBootCal(UKE_QMI_CTX *qmi, UINT32 timeoutMs)
 {
     UINT64 fallbackUs = 0ULL;
+    UINT64 startUs;
     UINT64 deadlineUs;
     UINT64 calDoneUs = 0ULL;
     UINT32 effMs;
@@ -1041,10 +1083,13 @@ UINT32 UkeQmiRunColdBootCal(UKE_QMI_CTX *qmi, UINT32 timeoutMs)
     }
 
     effMs = (timeoutMs == 0U) ? UKE_QMI_COLD_CAL_TIMEOUT_MS : timeoutMs;
-    deadlineUs = UkeGlinkNowUs(&qmi->Glink, fallbackUs) + ((UINT64)effMs * 1000ULL);
+    startUs = UkeGlinkNowUs(&qmi->Glink, fallbackUs);
+    deadlineUs = startUs + ((UINT64)effMs * 1000ULL);
 
     for (;;) {
         UINT64 nowUs;
+        UINT64 elapsedUs;
+        UINT32 stepUs;
 
         UINT32 pollError = UkeQrtrPoll(&qmi->Qrtr);
         if (pollError != UKE_QMI_OK) {
@@ -1067,13 +1112,21 @@ UINT32 UkeQmiRunColdBootCal(UKE_QMI_CTX *qmi, UINT32 timeoutMs)
             return UkeQmiFail(qmi, 27U, UKE_QMI_ERR_COLD_CAL_TIMEOUT);
         }
 
-        UkeGlinkDelayStep(&qmi->Glink, UKE_QMI_POLL_STEP_US, &fallbackUs);
+        elapsedUs = (nowUs >= startUs) ? (nowUs - startUs) : 0ULL;
+        stepUs = UkeQmiPollStepUs(
+            elapsedUs,
+            UKE_QMI_POLL_STEP_US,
+            UKE_QMI_CAL_POLL_STEP_US,
+            UKE_QMI_POLL_BACKOFF_AFTER_US
+        );
+        UkeGlinkDelayStep(&qmi->Glink, stepUs, &fallbackUs);
     }
 }
 
-UINT32 UkeQmiWaitFwReady(UKE_QMI_CTX *qmi, UINT32 timeoutMs)
+static UINT32 UkeQmiWaitFwReadyInternal(UKE_QMI_CTX *qmi, UINT32 timeoutMs, int requireFwReadyInd)
 {
     UINT64 fallbackUs = 0ULL;
+    UINT64 startUs;
     UINT64 deadlineUs;
     UINT64 initDoneUs = 0ULL;
     UINT32 effMs;
@@ -1083,44 +1136,57 @@ UINT32 UkeQmiWaitFwReady(UKE_QMI_CTX *qmi, UINT32 timeoutMs)
     }
 
     effMs = (timeoutMs == 0U) ? qmi->TimeoutMs : timeoutMs;
-    deadlineUs = UkeGlinkNowUs(&qmi->Glink, fallbackUs) + ((UINT64)effMs * 1000ULL);
+    startUs = UkeGlinkNowUs(&qmi->Glink, fallbackUs);
+    deadlineUs = startUs + ((UINT64)effMs * 1000ULL);
 
     for (;;) {
         UINT64 nowUs;
+        UINT64 elapsedUs;
+        UINT32 stepUs;
 
         UINT32 pollError = UkeQrtrPoll(&qmi->Qrtr);
         if (pollError != UKE_QMI_OK) {
             return UkeQmiFail(qmi, 20U, pollError);
         }
 
-        if (qmi->Diag.FwInitDoneReceived != 0U && qmi->Diag.FwReadyReceived != 0U) {
+        if (qmi->Diag.FwReadyReceived != 0U) {
             return UKE_QMI_OK;
         }
 
         nowUs = UkeGlinkNowUs(&qmi->Glink, fallbackUs);
 
         /*
-         * Per icnss2.ko @ 0x7504 (Spec 02 Sec 5.4): on WCN6750 cold boot, FW_INIT_DONE_IND
-         * itself triggers fw_ready when FW_READY_IND is not separately emitted; allow a
-         * 500 ms grace window for FW_READY_IND then succeed cleanly.
+         * When requireFwReadyInd == 0 (legacy/non-cal_done path), preserve the
+         * 500 ms grace window after FW_INIT_DONE_IND. On the cal_done=1 warm
+         * resume path, wait strictly for WLFW_FW_READY_IND (0x0021) so a
+         * timeout reliably triggers in-place cold-boot calibration fallback.
          */
-        if (qmi->Diag.FwInitDoneReceived != 0U) {
+        if (!requireFwReadyInd && qmi->Diag.FwInitDoneReceived != 0U) {
             if (initDoneUs == 0ULL) {
                 initDoneUs = nowUs;
             } else if ((nowUs - initDoneUs) >= ((UINT64)UKE_QMI_FW_READY_GRACE_MS * 1000ULL)) {
                 return UKE_QMI_OK;
             }
         }
-        if (qmi->Diag.FwReadyReceived != 0U) {
-            return UKE_QMI_OK;
-        }
 
         if (nowUs >= deadlineUs) {
             return UkeQmiFail(qmi, 21U, UKE_QMI_ERR_FW_READY_TIMEOUT);
         }
 
-        UkeGlinkDelayStep(&qmi->Glink, UKE_QMI_POLL_STEP_US, &fallbackUs);
+        elapsedUs = (nowUs >= startUs) ? (nowUs - startUs) : 0ULL;
+        stepUs = UkeQmiPollStepUs(
+            elapsedUs,
+            UKE_QMI_POLL_STEP_US,
+            UKE_QMI_CAL_POLL_STEP_US,
+            UKE_QMI_POLL_BACKOFF_AFTER_US
+        );
+        UkeGlinkDelayStep(&qmi->Glink, stepUs, &fallbackUs);
     }
+}
+
+UINT32 UkeQmiWaitFwReady(UKE_QMI_CTX *qmi, UINT32 timeoutMs)
+{
+    return UkeQmiWaitFwReadyInternal(qmi, timeoutMs, 0);
 }
 
 UINT32 UkeQmiSendWlanCfg(UKE_QMI_CTX *qmi, const UKE_QMI_WLAN_CFG_PARAMS *cfgOrNull)
@@ -1212,12 +1278,16 @@ UINT32 UkeQmiRunMissionBringup(
     }
 
     /* 2. WLFW_HOST_CAP (0x0034) with TLV 0x1F host_ddr_range[0..1] */
-    err = UkeQmiSendHostCap(
+    if (params->CalDone != 0U && hooks != 0 && hooks->OnBootPhase != 0) {
+        hooks->OnBootPhase(hooks->HookCtx, UKE_QMI_BOOT_PHASE_HOST_CAP_CALDONE);
+    }
+    err = UkeQmiSendHostCapEx(
         qmi,
         params->HostIovaStart,
         params->HostIovaSize,
         params->MsaStart,
-        params->MsaSize
+        params->MsaSize,
+        params->CalDone
     );
     if (err != UKE_QMI_OK) {
         return err;
@@ -1283,42 +1353,101 @@ UINT32 UkeQmiRunMissionBringup(
 
     /*
      * 7. WCN6750 Cold-Boot RF Calibration (icnss_driver_event_work @ 0x74f8..0x7534):
-     *    After FW_INIT_DONE (0x0038), send WLFW_WLAN_MODE(7 = CALIBRATION) and await
-     *    WLFW_CAL_DONE_IND (0x003E) + WLFW_FW_READY_IND (0x0021) (~6.5s on Pad 7).
+     *    - Cold boot (SkipColdBootCal == 0): after FW_INIT_DONE (0x0038), send
+     *      WLFW_WLAN_MODE(7 = CALIBRATION) and await CAL_DONE + FW_READY (~6.5s).
+     *    - Warm resume (SkipColdBootCal != 0 && CalDone != 0): hardware does not
+     *      spontaneously emit FW_READY_IND after FW_INIT_DONE on cal_done=1, so
+     *      proceed directly to WLAN_CFG + WLAN_MODE(MISSION); if the firmware
+     *      rejects either command, fall back in-place to MODE(CALIBRATION) once.
      */
-    if (qmi->Diag.FwReadyReceived == 0U) {
-        if (params->SkipColdBootCal == 0U) {
+    {
+        UINT32 directMission = (params->SkipColdBootCal != 0U && params->CalDone != 0U) ? 1U : 0U;
+
+        if (qmi->Diag.FwReadyReceived == 0U) {
+            if (params->SkipColdBootCal == 0U) {
+                err = UkeQmiRunColdBootCal(qmi, UKE_QMI_COLD_CAL_TIMEOUT_MS);
+                if (err == UKE_QMI_OK && hooks != 0 && hooks->OnBootPhase != 0) {
+                    hooks->OnBootPhase(hooks->HookCtx, UKE_QMI_BOOT_PHASE_COLD_CAL_DONE);
+                }
+            } else if (directMission != 0U) {
+                if (hooks != 0 && hooks->OnBootPhase != 0) {
+                    hooks->OnBootPhase(hooks->HookCtx, UKE_QMI_BOOT_PHASE_WARM_READY_OK);
+                }
+                err = UKE_QMI_OK;
+            } else {
+                err = UkeQmiWaitFwReadyInternal(qmi, (qmi->TimeoutMs > 10000U) ? qmi->TimeoutMs : 10000U, 0);
+            }
+            if (err != UKE_QMI_OK) {
+                return err;
+            }
+        } else if (params->SkipColdBootCal != 0U && hooks != 0 && hooks->OnBootPhase != 0) {
+            hooks->OnBootPhase(hooks->HookCtx, UKE_QMI_BOOT_PHASE_WARM_READY_OK);
+        }
+        if (hooks != 0 && hooks->OnFwReady != 0) {
+            if (hooks->OnFwReady(hooks->HookCtx, &qmi->CapInfo, &qmi->DeviceInfo) != 0U) {
+                return UkeQmiFail(qmi, 33U, UKE_QMI_ERR_HOOK_FAILED);
+            }
+        }
+
+        /* 8. WLFW_WLAN_CFG (0x0023): CE pipes + svc map + shadow_reg_v2 */
+        err = UkeQmiSendWlanCfg(qmi, params->WlanCfgOverride);
+        if (err != UKE_QMI_OK && directMission != 0U &&
+            err != UKE_QMI_ERR_CANCELLED && err != UKE_QMI_ERR_REMOTE_BYE) {
+            directMission = 0U;
+            qmi->Diag.ColdCalFallbackUsed = 1U;
+            if (hooks != 0 && hooks->OnBootPhase != 0) {
+                hooks->OnBootPhase(hooks->HookCtx, UKE_QMI_BOOT_PHASE_FALLBACK_COLD);
+            }
             err = UkeQmiRunColdBootCal(qmi, UKE_QMI_COLD_CAL_TIMEOUT_MS);
-        } else {
-            err = UkeQmiWaitFwReady(qmi, (qmi->TimeoutMs > 10000U) ? qmi->TimeoutMs : 10000U);
+            if (err == UKE_QMI_OK) {
+                if (hooks != 0 && hooks->OnBootPhase != 0) {
+                    hooks->OnBootPhase(hooks->HookCtx, UKE_QMI_BOOT_PHASE_COLD_CAL_DONE);
+                }
+                err = UkeQmiSendWlanCfg(qmi, params->WlanCfgOverride);
+            }
         }
         if (err != UKE_QMI_OK) {
             return err;
         }
-    }
-    if (hooks != 0 && hooks->OnFwReady != 0) {
-        if (hooks->OnFwReady(hooks->HookCtx, &qmi->CapInfo, &qmi->DeviceInfo) != 0U) {
-            return UkeQmiFail(qmi, 33U, UKE_QMI_ERR_HOOK_FAILED);
+
+        /* Allow driver to configure CE0..CE3 SRNG & MSI1 right before MISSION */
+        if (hooks != 0 && hooks->OnPreMissionMode != 0) {
+            if (hooks->OnPreMissionMode(hooks->HookCtx, &qmi->DeviceInfo) != 0U) {
+                return UkeQmiFail(qmi, 34U, UKE_QMI_ERR_HOOK_FAILED);
+            }
         }
-    }
 
-    /* 8. WLFW_WLAN_CFG (0x0023): CE pipes + svc map + shadow_reg_v2 */
-    err = UkeQmiSendWlanCfg(qmi, params->WlanCfgOverride);
-    if (err != UKE_QMI_OK) {
-        return err;
-    }
-
-    /* Allow driver to configure CE0..CE3 SRNG & MSI1 right before MISSION */
-    if (hooks != 0 && hooks->OnPreMissionMode != 0) {
-        if (hooks->OnPreMissionMode(hooks->HookCtx, &qmi->DeviceInfo) != 0U) {
-            return UkeQmiFail(qmi, 34U, UKE_QMI_ERR_HOOK_FAILED);
+        /* 9. WLFW_WLAN_MODE (0x0022): MISSION = 0 */
+        err = UkeQmiSendWlanMode(qmi, UKE_QMI_WLAN_MODE_MISSION, params->HwDebug);
+        if (err != UKE_QMI_OK && directMission != 0U &&
+            err != UKE_QMI_ERR_CANCELLED && err != UKE_QMI_ERR_REMOTE_BYE) {
+            directMission = 0U;
+            qmi->Diag.ColdCalFallbackUsed = 1U;
+            if (hooks != 0 && hooks->OnBootPhase != 0) {
+                hooks->OnBootPhase(hooks->HookCtx, UKE_QMI_BOOT_PHASE_FALLBACK_COLD);
+            }
+            err = UkeQmiRunColdBootCal(qmi, UKE_QMI_COLD_CAL_TIMEOUT_MS);
+            if (err == UKE_QMI_OK) {
+                if (hooks != 0 && hooks->OnBootPhase != 0) {
+                    hooks->OnBootPhase(hooks->HookCtx, UKE_QMI_BOOT_PHASE_COLD_CAL_DONE);
+                }
+                err = UkeQmiSendWlanCfg(qmi, params->WlanCfgOverride);
+            }
+            if (err == UKE_QMI_OK && hooks != 0 && hooks->OnPreMissionMode != 0) {
+                if (hooks->OnPreMissionMode(hooks->HookCtx, &qmi->DeviceInfo) != 0U) {
+                    return UkeQmiFail(qmi, 34U, UKE_QMI_ERR_HOOK_FAILED);
+                }
+            }
+            if (err == UKE_QMI_OK) {
+                err = UkeQmiSendWlanMode(qmi, UKE_QMI_WLAN_MODE_MISSION, params->HwDebug);
+            }
         }
-    }
-
-    /* 9. WLFW_WLAN_MODE (0x0022): MISSION = 0 */
-    err = UkeQmiSendWlanMode(qmi, UKE_QMI_WLAN_MODE_MISSION, params->HwDebug);
-    if (err != UKE_QMI_OK) {
-        return err;
+        if (err != UKE_QMI_OK) {
+            return err;
+        }
+        if (hooks != 0 && hooks->OnBootPhase != 0) {
+            hooks->OnBootPhase(hooks->HookCtx, UKE_QMI_BOOT_PHASE_MISSION_OK);
+        }
     }
 
 #if defined(_KERNEL_MODE) || defined(UKE_KERNEL_BUILD)

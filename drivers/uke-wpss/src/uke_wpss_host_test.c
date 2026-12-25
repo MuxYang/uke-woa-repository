@@ -1456,6 +1456,35 @@ static void TestF2bQmiAndQrtr(void)
           ReadLe32(tlvBuf, tlvLen - 4U) == 8U,
           "WLFW_HOST_CAP TLV encode with 0x1F host_ddr_range and 0x2C ddr_type=8 ok");
 
+    {
+        UKE_QMI_TLV_ITER capIt;
+        UKE_QMI_TLV_VIEW capV;
+        UINT32 found0 = 0U, found1 = 0U;
+        UINT8 cal0 = 0xFFU, cal1 = 0xFFU;
+        UkeQmiTlvIterInit(&capIt, tlvBuf, tlvLen);
+        while (UkeQmiTlvIterNext(&capIt, &capV) != 0) {
+            if (capV.Tag == 0x1AU && capV.Len == 1U) {
+                found0 = 1U;
+                cal0 = capV.Value[0];
+            }
+        }
+        err = UkeQmiEncodeHostCapReqEx(
+            UKE_QMI_DEFAULT_IOVA_START, UKE_QMI_DEFAULT_IOVA_SIZE,
+            UKE_QMI_DEFAULT_MSA_START, UKE_QMI_DEFAULT_MSA_SIZE,
+            1U, tlvBuf, sizeof(tlvBuf), &tlvLen
+        );
+        CHECK(err == UKE_QMI_OK, "UkeQmiEncodeHostCapReqEx(calDone=1) ok");
+        UkeQmiTlvIterInit(&capIt, tlvBuf, tlvLen);
+        while (UkeQmiTlvIterNext(&capIt, &capV) != 0) {
+            if (capV.Tag == 0x1AU && capV.Len == 1U) {
+                found1 = 1U;
+                cal1 = capV.Value[0];
+            }
+        }
+        CHECK(found0 == 1U && cal0 == 0U && found1 == 1U && cal1 == 1U,
+              "HOST_CAP TLV 0x1A encodes cal_done=0 and cal_done=1 accurately");
+    }
+
     UkeQmiGetDefaultWlanCfgQca6750(&wlanCfg);
     CHECK(wlanCfg.TgtCfgCount == 9U && wlanCfg.SvcCfgCount == 17U && wlanCfg.ShadowRegV2Count == 29U,
           "QCA6750 default WLAN_CFG has 9 CE, 17 SVC, 29 shadow_v2");
@@ -1763,6 +1792,389 @@ static void TestF2bQmiAndQrtr(void)
 
         free(smem); free(tcsr); free(ipcc); free(qmi);
     }
+}
+
+typedef struct _MOCK_QMI_BRINGUP {
+    UINT8  *Smem;
+    UINT32  DescOff;
+    UINT32  TxOff;
+    UINT32  RxOff;
+    UINT32  TxScan;
+    UINT32  RxHead;
+    UINT32  Liid;
+    UINT64  NowUs;
+    UINT32  FirstStepUs;
+    UINT32  MaxStepUs;
+    UINT32  HostCapCalDone;
+    UINT32  SawCalMode;
+    UINT32  SawMissionMode;
+    UINT32  EmitWarmReady;
+    UINT32  RejectMissionOnce;
+    UINT32  EmitReadyOnCalMode;
+    UINT32  PhaseCount;
+    UINT32  Phases[8];
+} MOCK_QMI_BRINGUP;
+
+static void MockQmiOnBootPhase(void *ctx, UINT32 phase)
+{
+    MOCK_QMI_BRINGUP *m = (MOCK_QMI_BRINGUP *)ctx;
+    if (m->PhaseCount < 8U) {
+        m->Phases[m->PhaseCount] = phase;
+    }
+    m->PhaseCount++;
+}
+
+static UINT64 MockQmiNowUs(void *ctx)
+{
+    return ((MOCK_QMI_BRINGUP *)ctx)->NowUs;
+}
+
+static void MockQmiDelayUs(void *ctx, UINT32 us)
+{
+    MOCK_QMI_BRINGUP *m = (MOCK_QMI_BRINGUP *)ctx;
+    if (m->FirstStepUs == 0U) {
+        m->FirstStepUs = us;
+    }
+    if (us > m->MaxStepUs) {
+        m->MaxStepUs = us;
+    }
+    m->NowUs += (UINT64)us;
+}
+
+static void MockQmiPushRx(MOCK_QMI_BRINGUP *m, const UINT8 *qWire, UINT32 qWireLen)
+{
+    UINT32 liid = (m->Liid % 10U) + 1U;
+    m->Liid++;
+    WriteLe16(m->Smem, m->RxOff + m->RxHead + 0U, UKE_GLINK_CMD_TX_DATA);
+    WriteLe16(m->Smem, m->RxOff + m->RxHead + 2U, 2U);
+    WriteLe32(m->Smem, m->RxOff + m->RxHead + 4U, liid);
+    WriteLe32(m->Smem, m->RxOff + m->RxHead + 8U, qWireLen);
+    WriteLe32(m->Smem, m->RxOff + m->RxHead + 12U, 0U);
+    memcpy(m->Smem + m->RxOff + m->RxHead + 16U, qWire, qWireLen);
+    m->RxHead += (16U + qWireLen + 7U) & ~7U;
+    WriteLe32(m->Smem, m->DescOff + 0x0CU, m->RxHead);
+}
+
+static void MockQmiRespond(MOCK_QMI_BRINGUP *m, UINT16 msgId, UINT16 txnId, const UINT8 *extraTlv, UINT32 extraLen)
+{
+    UINT8 qmiMsg[256];
+    UINT8 qWire[320];
+    UINT32 qWireLen = 0U;
+    UINT32 tlvLen = 0U;
+    UKE_QRTR_HDR qh;
+
+    memset(qmiMsg, 0, sizeof(qmiMsg));
+    qmiMsg[0] = UKE_QMI_TYPE_RESPONSE;
+    WriteLe16(qmiMsg, 1U, txnId);
+    WriteLe16(qmiMsg, 3U, msgId);
+    /* Mandatory result TLV 0x02: len=4, result=0, error=0 */
+    qmiMsg[UKE_QMI_HDR_SIZE + 0U] = 0x02U;
+    WriteLe16(qmiMsg, UKE_QMI_HDR_SIZE + 1U, 4U);
+    tlvLen = 7U;
+    if (extraTlv != NULL && extraLen > 0U) {
+        memcpy(qmiMsg + UKE_QMI_HDR_SIZE + tlvLen, extraTlv, extraLen);
+        tlvLen += extraLen;
+    }
+    WriteLe16(qmiMsg, 5U, (UINT16)tlvLen);
+
+    memset(&qh, 0, sizeof(qh));
+    qh.Version   = UKE_QRTR_PROTO_VER_1;
+    qh.Type      = UKE_QRTR_TYPE_DATA;
+    qh.SrcNodeId = 13U;
+    qh.SrcPortId = 0x123U;
+    qh.DstNodeId = UKE_QRTR_LOCAL_NODE_ID;
+    qh.DstPortId = UKE_QRTR_LOCAL_PORT_WLFW;
+    if (UkeQrtrEncodeV1(&qh, qmiMsg, UKE_QMI_HDR_SIZE + tlvLen, qWire, sizeof(qWire), &qWireLen) == UKE_QMI_OK) {
+        MockQmiPushRx(m, qWire, qWireLen);
+    }
+}
+
+static void MockQmiPushInd(MOCK_QMI_BRINGUP *m, UINT16 msgId)
+{
+    UINT8 qmiInd[UKE_QMI_HDR_SIZE];
+    UINT8 qWire[UKE_QRTR_HDR_V1_SIZE + UKE_QMI_HDR_SIZE + 4U];
+    UINT32 qWireLen = 0U;
+    UKE_QRTR_HDR qh;
+
+    memset(qmiInd, 0, sizeof(qmiInd));
+    qmiInd[0] = UKE_QMI_TYPE_INDICATION;
+    WriteLe16(qmiInd, 3U, msgId);
+
+    memset(&qh, 0, sizeof(qh));
+    qh.Version   = UKE_QRTR_PROTO_VER_1;
+    qh.Type      = UKE_QRTR_TYPE_DATA;
+    qh.SrcNodeId = 13U;
+    qh.SrcPortId = 0x123U;
+    qh.DstNodeId = UKE_QRTR_LOCAL_NODE_ID;
+    qh.DstPortId = UKE_QRTR_LOCAL_PORT_WLFW;
+    if (UkeQrtrEncodeV1(&qh, qmiInd, sizeof(qmiInd), qWire, sizeof(qWire), &qWireLen) == UKE_QMI_OK) {
+        MockQmiPushRx(m, qWire, qWireLen);
+    }
+}
+
+static void MockQmiPushRxDoneReuse(MOCK_QMI_BRINGUP *m, UINT32 riid)
+{
+    WriteLe16(m->Smem, m->RxOff + m->RxHead + 0U, UKE_GLINK_CMD_RX_DONE_W_REUSE);
+    WriteLe16(m->Smem, m->RxOff + m->RxHead + 2U, 2U);
+    WriteLe32(m->Smem, m->RxOff + m->RxHead + 4U, riid);
+    m->RxHead += 8U;
+    WriteLe32(m->Smem, m->DescOff + 0x0CU, m->RxHead);
+}
+
+static void MockQmiPumpTx(void *ctx, UINT16 clientId, UINT16 signalId)
+{
+    MOCK_QMI_BRINGUP *m = (MOCK_QMI_BRINGUP *)ctx;
+    UINT32 txHead = ReadLe32(m->Smem, m->DescOff + 0x04U);
+    (void)clientId;
+    (void)signalId;
+
+    while (m->TxScan < txHead) {
+        UINT16 cmd = (UINT16)(ReadLe32(m->Smem, m->TxOff + m->TxScan + 0U) & 0xFFFFU);
+        if (cmd == UKE_GLINK_CMD_TX_DATA || cmd == UKE_GLINK_CMD_TX_DATA_CONT) {
+            UINT32 riid = ReadLe32(m->Smem, m->TxOff + m->TxScan + 4U);
+            UINT32 len = ReadLe32(m->Smem, m->TxOff + m->TxScan + 8U);
+            UKE_QRTR_HDR hdr;
+            const UINT8 *body = NULL;
+            UINT32 bodyLen = 0U;
+            MockQmiPushRxDoneReuse(m, riid);
+            if (UkeQrtrDecode(m->Smem + m->TxOff + m->TxScan + 16U, len, &hdr, &body, &bodyLen) == UKE_QMI_OK &&
+                hdr.Type == UKE_QRTR_TYPE_DATA && bodyLen >= UKE_QMI_HDR_SIZE && body[0] == UKE_QMI_TYPE_REQUEST) {
+                UINT16 txnId = (UINT16)((UINT16)body[1] | ((UINT16)body[2] << 8U));
+                UINT16 msgId = (UINT16)((UINT16)body[3] | ((UINT16)body[4] << 8U));
+                UINT16 tlvLen = (UINT16)((UINT16)body[5] | ((UINT16)body[6] << 8U));
+                const UINT8 *tlvs = body + UKE_QMI_HDR_SIZE;
+
+                if (msgId == UKE_QMI_WLFW_HOST_CAP && tlvLen <= (bodyLen - UKE_QMI_HDR_SIZE)) {
+                    UKE_QMI_TLV_ITER it;
+                    UKE_QMI_TLV_VIEW v;
+                    UkeQmiTlvIterInit(&it, tlvs, tlvLen);
+                    while (UkeQmiTlvIterNext(&it, &v) != 0) {
+                        if (v.Tag == 0x1AU && v.Len == 1U) {
+                            m->HostCapCalDone = v.Value[0];
+                        }
+                    }
+                    MockQmiRespond(m, msgId, txnId, NULL, 0U);
+                } else if (msgId == UKE_QMI_WLFW_CAP) {
+                    UINT8 extra[14];
+                    UKE_QMI_TLV_WRITER w;
+                    UkeQmiTlvWriterInit(&w, extra, sizeof(extra));
+                    UkeQmiTlvPutU32(&w, 0x11U, 0xFFU);
+                    UkeQmiTlvPutU32(&w, 0x16U, 984U);
+                    MockQmiRespond(m, msgId, txnId, extra, w.Pos);
+                } else if (msgId == UKE_QMI_WLFW_DEVICE_INFO) {
+                    UINT8 extra[24];
+                    UKE_QMI_TLV_WRITER w;
+                    UkeQmiTlvWriterInit(&w, extra, sizeof(extra));
+                    UkeQmiTlvPutU64(&w, 0x10U, 0x0C000000ULL);
+                    UkeQmiTlvPutU32(&w, 0x11U, 0x00200000U);
+                    MockQmiRespond(m, msgId, txnId, extra, w.Pos);
+                } else if (msgId == UKE_QMI_WLFW_BDF_DOWNLOAD) {
+                    MockQmiRespond(m, msgId, txnId, NULL, 0U);
+                    MockQmiPushInd(m, UKE_QMI_WLFW_FW_INIT_DONE_IND);
+                    if (m->EmitWarmReady != 0U) {
+                        MockQmiPushInd(m, UKE_QMI_WLFW_FW_READY_IND);
+                    }
+                } else if (msgId == UKE_QMI_WLFW_WLAN_MODE && tlvLen >= 7U) {
+                    UINT32 mode = ReadLe32(tlvs, 3U);
+                    if (mode == UKE_QMI_WLAN_MODE_CALIBRATION) {
+                        MockQmiRespond(m, msgId, txnId, NULL, 0U);
+                        m->SawCalMode = 1U;
+                        if (m->EmitReadyOnCalMode != 0U) {
+                            MockQmiPushInd(m, UKE_QMI_WLFW_CAL_DONE_IND);
+                            MockQmiPushInd(m, UKE_QMI_WLFW_FW_READY_IND);
+                        }
+                    } else if (mode == UKE_QMI_WLAN_MODE_MISSION) {
+                        if (m->RejectMissionOnce != 0U) {
+                            UINT8 failTlv[7];
+                            UINT8 qmiMsg[64];
+                            UINT8 qWire[128];
+                            UINT32 qWireLen = 0U;
+                            UKE_QRTR_HDR qh;
+                            m->RejectMissionOnce = 0U;
+                            failTlv[0] = 0x02U;
+                            WriteLe16(failTlv, 1U, 4U);
+                            WriteLe16(failTlv, 3U, 1U); /* QMI_RESULT_FAILURE */
+                            WriteLe16(failTlv, 5U, 1U);
+                            memset(qmiMsg, 0, sizeof(qmiMsg));
+                            qmiMsg[0] = UKE_QMI_TYPE_RESPONSE;
+                            WriteLe16(qmiMsg, 1U, txnId);
+                            WriteLe16(qmiMsg, 3U, msgId);
+                            WriteLe16(qmiMsg, 5U, sizeof(failTlv));
+                            memcpy(qmiMsg + UKE_QMI_HDR_SIZE, failTlv, sizeof(failTlv));
+                            memset(&qh, 0, sizeof(qh));
+                            qh.Version = UKE_QRTR_PROTO_VER_1;
+                            qh.Type = UKE_QRTR_TYPE_DATA;
+                            qh.SrcNodeId = 13U;
+                            qh.SrcPortId = 0x123U;
+                            qh.DstNodeId = UKE_QRTR_LOCAL_NODE_ID;
+                            qh.DstPortId = UKE_QRTR_LOCAL_PORT_WLFW;
+                            if (UkeQrtrEncodeV1(&qh, qmiMsg, UKE_QMI_HDR_SIZE + sizeof(failTlv), qWire, sizeof(qWire), &qWireLen) == UKE_QMI_OK) {
+                                MockQmiPushRx(m, qWire, qWireLen);
+                            }
+                        } else {
+                            MockQmiRespond(m, msgId, txnId, NULL, 0U);
+                            m->SawMissionMode = 1U;
+                        }
+                    } else {
+                        MockQmiRespond(m, msgId, txnId, NULL, 0U);
+                    }
+                } else {
+                    MockQmiRespond(m, msgId, txnId, NULL, 0U);
+                }
+            }
+            m->TxScan += (16U + len + 7U) & ~7U;
+        } else if (cmd == UKE_GLINK_CMD_OPEN) {
+            UINT32 nameLen = ReadLe32(m->Smem, m->TxOff + m->TxScan + 4U);
+            m->TxScan += 8U + ((nameLen + 7U) & ~7U);
+        } else if (cmd == UKE_GLINK_CMD_RX_INTENT) {
+            UINT32 cnt = ReadLe32(m->Smem, m->TxOff + m->TxScan + 4U);
+            m->TxScan += 8U + (cnt * 8U);
+        } else {
+            m->TxScan += 8U;
+        }
+    }
+}
+
+static void TestQmiSkipCalAndBackoff(UINT32 emitWarmReady)
+{
+    UINT8 *smem = (UINT8 *)malloc(UKE_WPSS_SMEM_SPAN);
+    UINT8 *tcsr = (UINT8 *)calloc(1, 0x1000U);
+    UINT8 *ipcc = (UINT8 *)calloc(1, 0x1000U);
+    UKE_QMI_CTX *qmi = (UKE_QMI_CTX *)calloc(1, sizeof(UKE_QMI_CTX));
+    MOCK_QMI_BRINGUP m;
+    UKE_PIL_OPS pilOps;
+    UKE_GLINK_OPS gOps;
+    UKE_QMI_MISSION_PARAMS params;
+    UKE_QMI_MISSION_HOOKS hooks;
+    UINT32 descOff = 0U, txOff = 0U, rxOff = 0U, sz = 0U, existed = 0U;
+    static const UINT8 kDummyBdf[4] = { 1, 2, 3, 4 };
+    UINT32 err;
+
+    memset(&m, 0, sizeof(m));
+    CHECK(smem && tcsr && ipcc && qmi, "alloc skip-cal mock buffers");
+    BuildSyntheticSmemImage(smem, 1, 32U);
+    WriteLe32(smem, 0x00100000U + 0x0CU, 0x20U);
+    WriteLe32(smem, 0x00100000U + 0x10U, 0x00010000U);
+    memset(&pilOps, 0, sizeof(pilOps));
+    CHECK(UkeSmemAllocUncached(smem, UKE_WPSS_SMEM_SPAN, tcsr, 0x1000U, UKE_SMEM_ITEM_GLINK_DESC, 32U, &pilOps, &descOff, &sz, &existed) == UKE_PIL_OK, "skip-cal alloc 0x1DE");
+    CHECK(UkeSmemAllocUncached(smem, UKE_WPSS_SMEM_SPAN, tcsr, 0x1000U, UKE_SMEM_ITEM_GLINK_FIFO, 0x4000U, &pilOps, &txOff, &sz, &existed) == UKE_PIL_OK, "skip-cal alloc 0x1DF");
+    CHECK(UkeSmemAllocUncached(smem, UKE_WPSS_SMEM_SPAN, tcsr, 0x1000U, UKE_SMEM_ITEM_GLINK_RX_FIFO, 0x4000U, &pilOps, &rxOff, &sz, &existed) == UKE_PIL_OK, "skip-cal alloc 0x1E0");
+
+    m.Smem = smem;
+    m.DescOff = descOff;
+    m.TxOff = txOff;
+    m.RxOff = rxOff;
+    m.HostCapCalDone = 0xFFU;
+    m.EmitWarmReady = emitWarmReady;
+    m.RejectMissionOnce = (emitWarmReady == 0U) ? 1U : 0U;
+    m.EmitReadyOnCalMode = 1U;
+
+    memset(&gOps, 0, sizeof(gOps));
+    gOps.UserCtx = &m;
+    gOps.GetTimeUs = MockQmiNowUs;
+    gOps.DelayUs = MockQmiDelayUs;
+    gOps.IpccKick = MockQmiPumpTx;
+
+    CHECK(UkeQmiInit(qmi, smem, UKE_WPSS_SMEM_SPAN, tcsr, 0x1000U, ipcc, 0x1000U, &gOps) == UKE_QMI_OK, "skip-cal UkeQmiInit");
+
+    /* Seed GLINK handshake + remote intent + QRTR NEW_SERVER */
+    {
+        UINT32 pos = 0U;
+        UINT8 ctrl[UKE_QRTR_CTRL_PKT_SIZE];
+        UINT8 qWire[UKE_QRTR_CTRL_WIRE_SIZE];
+        UINT32 qWireLen = 0U;
+        UKE_QRTR_HDR qh;
+
+        WriteLe16(smem, rxOff + pos + 0U, UKE_GLINK_CMD_VERSION);
+        WriteLe16(smem, rxOff + pos + 2U, UKE_GLINK_VERSION_1);
+        WriteLe32(smem, rxOff + pos + 4U, UKE_GLINK_LOCAL_FEATURES);
+        pos += 8U;
+        WriteLe16(smem, rxOff + pos + 0U, UKE_GLINK_CMD_VERSION_ACK);
+        WriteLe16(smem, rxOff + pos + 2U, UKE_GLINK_VERSION_1);
+        WriteLe32(smem, rxOff + pos + 4U, UKE_GLINK_LOCAL_FEATURES);
+        pos += 8U;
+        WriteLe16(smem, rxOff + pos + 0U, UKE_GLINK_CMD_OPEN);
+        WriteLe16(smem, rxOff + pos + 2U, 2U);
+        WriteLe32(smem, rxOff + pos + 4U, 7U);
+        memcpy(smem + rxOff + pos + 8U, "IPCRTR\0", 7U);
+        pos += 16U;
+        WriteLe16(smem, rxOff + pos + 0U, UKE_GLINK_CMD_OPEN_ACK);
+        WriteLe16(smem, rxOff + pos + 2U, UKE_GLINK_LOCAL_IPCRTR_CID);
+        WriteLe32(smem, rxOff + pos + 4U, 0U);
+        pos += 8U;
+        WriteLe16(smem, rxOff + pos + 0U, UKE_GLINK_CMD_RX_INTENT);
+        WriteLe16(smem, rxOff + pos + 2U, 2U);
+        WriteLe32(smem, rxOff + pos + 4U, 1U);
+        WriteLe32(smem, rxOff + pos + 8U, 0x2000U);
+        WriteLe32(smem, rxOff + pos + 12U, 7U);
+        pos += 16U;
+        m.RxHead = pos;
+        WriteLe32(smem, descOff + 0x0CU, m.RxHead);
+
+        memset(ctrl, 0, sizeof(ctrl));
+        WriteLe32(ctrl, 0U, UKE_QRTR_TYPE_NEW_SERVER);
+        WriteLe32(ctrl, 4U, UKE_QMI_SVC_WLFW);
+        WriteLe32(ctrl, 8U, UKE_QMI_WLFW_QRTR_INSTANCE);
+        WriteLe32(ctrl, 12U, 13U);
+        WriteLe32(ctrl, 16U, 0x0123U);
+        memset(&qh, 0, sizeof(qh));
+        qh.Version   = UKE_QRTR_PROTO_VER_1;
+        qh.Type      = UKE_QRTR_TYPE_NEW_SERVER;
+        qh.SrcNodeId = 13U;
+        qh.SrcPortId = UKE_QRTR_PORT_CTRL;
+        qh.DstNodeId = UKE_QRTR_LOCAL_NODE_ID;
+        qh.DstPortId = UKE_QRTR_PORT_CTRL;
+        CHECK(UkeQrtrEncodeV1(&qh, ctrl, sizeof(ctrl), qWire, sizeof(qWire), &qWireLen) == UKE_QMI_OK, "encode NEW_SERVER for skip-cal");
+        MockQmiPushRx(&m, qWire, qWireLen);
+    }
+
+    memset(&params, 0, sizeof(params));
+    params.HostIovaStart   = UKE_QMI_DEFAULT_IOVA_START;
+    params.HostIovaSize    = UKE_QMI_DEFAULT_IOVA_SIZE;
+    params.MsaStart        = UKE_QMI_DEFAULT_MSA_START;
+    params.MsaSize         = UKE_QMI_DEFAULT_MSA_SIZE;
+    params.BdfData         = kDummyBdf;
+    params.BdfSize         = sizeof(kDummyBdf);
+    params.SkipColdBootCal = 1U;
+    params.CalDone         = 1U;
+
+    memset(&hooks, 0, sizeof(hooks));
+    hooks.OnBootPhase = MockQmiOnBootPhase;
+    hooks.HookCtx = &m;
+
+    err = UkeQmiRunMissionBringup(qmi, &params, &hooks);
+    if (err != UKE_QMI_OK) {
+        fprintf(stderr, "skip-cal diag: emitWarmReady=%u err=%u step=%u msg=0x%x res=%u qerr=%u\n",
+                emitWarmReady, err, qmi->Diag.LastStep, qmi->Diag.LastMsgId,
+                qmi->Diag.LastQmiResult, qmi->Diag.LastQmiError);
+    }
+    CHECK(err == UKE_QMI_OK, "UkeQmiRunMissionBringup skip-cal succeeded");
+    CHECK(m.HostCapCalDone == 1U, "UkeQmiRunMissionBringup sent HOST_CAP TLV 0x1A cal_done=1");
+    CHECK(m.SawMissionMode == 1U, "UkeQmiRunMissionBringup reached MISSION mode");
+    CHECK(UKE_QMI_WARM_READY_TIMEOUT_MS == 500U,
+          "warm-ready timeout bounded to 500ms so fallback stays under 10s watchdog");
+
+    if (emitWarmReady != 0U) {
+        CHECK(m.SawCalMode == 0U && qmi->Diag.ColdCalFallbackUsed == 0U,
+              "direct MISSION skips MODE(CALIBRATION) with no fallback");
+        CHECK(m.PhaseCount == 3U &&
+              m.Phases[0] == UKE_QMI_BOOT_PHASE_HOST_CAP_CALDONE &&
+              m.Phases[1] == UKE_QMI_BOOT_PHASE_WARM_READY_OK &&
+              m.Phases[2] == UKE_QMI_BOOT_PHASE_MISSION_OK,
+              "direct MISSION phase breadcrumbs exact");
+    } else {
+        CHECK(m.SawCalMode == 1U && qmi->Diag.ColdCalFallbackUsed == 1U,
+              "rejected direct MISSION triggers in-place cold-cal fallback and retries");
+        CHECK(m.PhaseCount == 5U &&
+              m.Phases[0] == UKE_QMI_BOOT_PHASE_HOST_CAP_CALDONE &&
+              m.Phases[1] == UKE_QMI_BOOT_PHASE_WARM_READY_OK &&
+              m.Phases[2] == UKE_QMI_BOOT_PHASE_FALLBACK_COLD &&
+              m.Phases[3] == UKE_QMI_BOOT_PHASE_COLD_CAL_DONE &&
+              m.Phases[4] == UKE_QMI_BOOT_PHASE_MISSION_OK,
+              "direct MISSION fallback phase breadcrumbs exact");
+    }
+
+    free(smem); free(tcsr); free(ipcc); free(qmi);
 }
 
 static void TestF2bSmmuLpae(void)
@@ -7208,6 +7620,53 @@ int main(void)
               "display-off data work stays immediate");
         CHECK(UkeWpssPollDelayEx(&empty, 0, 0, 0, 0, 0, 1) == 0U,
               "display-off disconnected still parks");
+    }
+
+    {
+        /* D3 contiguous DMA pool retention policy */
+        CHECK(UkeWpssShouldRetainDmaPools(0, 1, 0) == 1,
+              "S0Idle D3 exit retains DMA/PT pools");
+        CHECK(UkeWpssShouldRetainDmaPools(1, 1, 0) == 0,
+              "unconfirmed DMA quarantine never retains pools");
+        CHECK(UkeWpssShouldRetainDmaPools(0, 0, 0) == 0,
+              "ReleaseHardware/close without D0Exited frees pools");
+        CHECK(UkeWpssShouldRetainDmaPools(0, 1, 1) == 0,
+              "surprise removal never retains pools");
+
+        /* Deferred resume boot policy during screen-off D3->D0 bounce */
+        CHECK(UkeWifiShouldDeferResumeBoot(1, 1) == 1,
+              "screen-off resume bounce defers PIL/SMMU boot");
+        CHECK(UkeWifiShouldDeferResumeBoot(1, 0) == 0,
+              "screen-on resume boots immediately");
+        CHECK(UkeWifiShouldDeferResumeBoot(0, 1) == 0,
+              "no pending resume does not set deferred boot");
+        CHECK(UkeWifiShouldDeferResumeBoot(0, 0) == 0,
+              "idle screen-on does not defer");
+
+        /* Resume cold-boot calibration skip policy */
+        CHECK(UkeWpssShouldSkipColdCal(1, 1, 0, 1) == 1,
+              "enabled resume after cold cal skips calibration");
+        CHECK(UkeWpssShouldSkipColdCal(0, 1, 0, 1) == 0,
+              "registry opt-out forces cold calibration");
+        CHECK(UkeWpssShouldSkipColdCal(1, 0, 0, 1) == 0,
+              "must complete cold cal once before skipping");
+        CHECK(UkeWpssShouldSkipColdCal(1, 1, 1, 1) == 0,
+              "fallback latch forces cold calibration");
+        CHECK(UkeWpssShouldSkipColdCal(1, 1, 0, 0) == 0,
+              "initial boot always runs cold calibration");
+
+        /* Adaptive QMI wait polling backoff */
+        CHECK(UkeQmiPollStepUs(0ULL, 500U, 5000U, 50000ULL) == 500U,
+              "QMI poll starts fast");
+        CHECK(UkeQmiPollStepUs(49999ULL, 500U, 5000U, 50000ULL) == 500U,
+              "QMI poll stays fast before backoff threshold");
+        CHECK(UkeQmiPollStepUs(50000ULL, 500U, 5000U, 50000ULL) == 5000U,
+              "QMI poll backs off at threshold");
+        CHECK(UkeQmiPollStepUs(5000000ULL, 500U, 5000U, 50000ULL) == 5000U,
+              "QMI poll stays backed off during long wait");
+
+        TestQmiSkipCalAndBackoff(1U);
+        TestQmiSkipCalAndBackoff(0U);
     }
 
     free(smem);
