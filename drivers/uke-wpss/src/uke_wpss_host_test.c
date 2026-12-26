@@ -5861,6 +5861,32 @@ static void TestStage6Wifi6He80(void)
         /* Ext IE 255/36: HE Operation (ExtID 36 + 6B) */
         255U, 7U, 36U, 0xF8U, 0x3FU, 0x00U, 0x00U, 0xFCU, 0xFFU
     };
+    static const UINT8 kApIes5gHe160[] = {
+        /* IE 61: HT Operation (primary ch=52) */
+        61U, 22U, 52U, 0x05U, 0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,
+        /* IE 191: VHT Capabilities */
+        191U, 12U, 0xB2U, 0x59U, 0x8AU, 0x33U, 0xFAU, 0xFFU, 0x0CU, 0x03U, 0xFAU, 0xFFU, 0x0CU, 0x23U,
+        /* IE 192: VHT Operation width=2 (160 MHz), CCFS0=50 -> 5250 MHz */
+        192U, 5U, 2U, 50U, 0U, 0xFCU, 0xFFU,
+        /* Ext IE 255/35: HE Capabilities with 160 MHz 5 GHz PHY bit set */
+        255U, 22U, 35U,
+        0x0BU, 0x09U, 0x10U, 0xDAU, 0x40U, 0x00U,
+        0x0CU, 0x30U, 0x4CU, 0x89U, 0xFDU, 0xC9U, 0x83U, 0xC8U, 0x0EU, 0x0CU, 0x00U,
+        0xFAU, 0xFFU, 0xFAU, 0xFFU,
+        /* Ext IE 255/36: HE Operation + VHT Operation Info (bit14 present, width=2 seg0=50) */
+        255U, 10U, 36U, 0xF8U, 0x7FU, 0x00U, 0x00U, 0xFCU, 0xFFU, 2U, 50U, 0U
+    };
+    static const UINT8 kApIes5gHe160LegacyVht[] = {
+        /* VHT Operation legacy 160 encoding: width=1, CCFS0=primary80 center 58, CCFS1=160 center 50 */
+        61U, 22U, 52U, 0x05U, 0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,
+        191U, 12U, 0xB2U, 0x59U, 0x8AU, 0x33U, 0xFAU, 0xFFU, 0x0CU, 0x03U, 0xFAU, 0xFFU, 0x0CU, 0x23U,
+        192U, 5U, 1U, 58U, 50U, 0xFCU, 0xFFU,
+        255U, 22U, 35U,
+        0x0BU, 0x09U, 0x10U, 0xDAU, 0x40U, 0x00U,
+        0x0CU, 0x30U, 0x4CU, 0x89U, 0xFDU, 0xC9U, 0x83U, 0xC8U, 0x0EU, 0x0CU, 0x00U,
+        0xFAU, 0xFFU, 0xFAU, 0xFFU,
+        255U, 7U, 36U, 0xF8U, 0x3FU, 0x00U, 0x00U, 0xFCU, 0xFFU
+    };
     UINT8 apIes2gHe[] = {
         61U, 22U, 1U, 0U, 0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,0U,
         255U, 22U, 35U,
@@ -5882,7 +5908,33 @@ static void TestStage6Wifi6He80(void)
     CHECK(cp.ApPhyMode == UKE_WMI_PHYMODE_11AX_HE80, "Stage6 phymode == MODE_11AX_HE80 (18)");
     CHECK(cp.ApVhtCaps == 0x338A59B2U, "Stage6 AP VHT caps parsed");
     CHECK(cp.ApHeOps == 0x00003FF8U, "Stage6 AP HE ops parsed");
-    CHECK(UKE_WMI_PEER_FLAG_80MHZ == 0x00800000U, "Stage6 WMI_PEER_80MHZ == 0x00800000 (stock send_peer_assoc_cmd_tlv)");
+    CHECK(UKE_WMI_PEER_FLAG_LDPC == 0x00010000U &&
+          UKE_WMI_PEER_FLAG_VHT == 0x02000000U,
+          "Stage6 canonical QCA WMI peer_flags: LDPC/VHT values");
+    CHECK(UKE_WMI_PEER_FLAG_80MHZ == 0x04000000U &&
+          UKE_WMI_PEER_FLAG_160MHZ == 0x40000000U &&
+          UKE_WMI_PEER_FLAG_PMF == 0x08000000U,
+          "Stage6 canonical QCA WMI peer_flags: 80/160/PMF values");
+
+    /* HE160 AP: VHT Operation + HE Operation VHT Operation Info both encode 160 MHz */
+    memset(&cp, 0, sizeof(cp));
+    UkeWmiPopulatePlanFromApIes(5260U, kApIes5gHe160, (UINT32)sizeof(kApIes5gHe160), &cp);
+    CHECK(cp.ApHasHe == 1U && cp.ApBwMhz == 160U &&
+          cp.CenterFreq1Mhz == 5290U && cp.CenterFreq2Mhz == 5250U &&
+          cp.ApPhyMode == UKE_WMI_PHYMODE_11AX_HE160,
+          "HE160 ch52: bw=160, center1=5290, center2=5250, phymode=HE160(20)");
+    memset(&cp, 0, sizeof(cp));
+    UkeWmiPopulatePlanFromApIes(5240U, kApIes5gHe160, (UINT32)sizeof(kApIes5gHe160), &cp);
+    CHECK(cp.ApBwMhz == 160U && cp.CenterFreq1Mhz == 5210U && cp.CenterFreq2Mhz == 5250U &&
+          cp.ApPhyMode == UKE_WMI_PHYMODE_11AX_HE160,
+          "HE160 ch48: bw=160, center1=5210, center2=5250, phymode=HE160(20)");
+    memset(&cp, 0, sizeof(cp));
+    UkeWmiPopulatePlanFromApIes(5260U, kApIes5gHe160LegacyVht,
+                               (UINT32)sizeof(kApIes5gHe160LegacyVht), &cp);
+    CHECK(cp.ApHasHe == 1U && cp.ApBwMhz == 160U &&
+          cp.CenterFreq1Mhz == 5290U && cp.CenterFreq2Mhz == 5250U &&
+          cp.ApPhyMode == UKE_WMI_PHYMODE_11AX_HE160,
+          "HE160 legacy VHT width=1 (CCFS0=58, CCFS1=50) decodes to 160 MHz");
 
     UkeWmiPopulatePlanFromApIes(2412U, apIes2gHe, (UINT32)sizeof(apIes2gHe), &cp);
     CHECK(cp.ApHasHe == 1U && cp.ApBwMhz == 20U && cp.CenterFreq1Mhz == 2412U && cp.ApPhyMode == 21U,
@@ -5969,11 +6021,21 @@ typedef struct _MOCK_S7_ENV {
     UINT32        PeerAuthSeen;
     UINT32        LastVdevStartFlags;
     UINT32        LastPeerAssocFlags;
+    UINT32        LastVdevStartLen;
+    UINT32        LastVdevStartFreq;
+    UINT32        LastVdevStartCenter1;
+    UINT32        LastVdevStartCenter2;
+    UINT32        LastVdevStartChanInfo;
+    UINT32        LastVdevStartHeOps;
+    UINT32        LastPeerAssocLen;
+    UINT32        LastPeerAssocPhyMode;
+    UINT32        LastPeerAssocHeMcsCount;
     UINT32        SaeCommitTxCount;
     UINT32        SaeConfirmTxCount;
     UINT32        LastAssocReqLen;
     UINT8         LastAssocReq[512];
     UINT32        InjectAntiCloggingOnce;
+    UINT32        InjectAssocRespHeCaps;
     UINT32        DropConfirmOnce;
     UINT32        ExpectH2eCommit;
     UINT32        LinkLostCount;
@@ -6066,6 +6128,14 @@ static void MockS7ProcessCe3(MOCK_S7_ENV *env, UKE_WMI_CTX *wmi)
             UINT8 resp[44];
             env->VdevStartSeen++;
             env->LastVdevStartFlags = ReadLe32(body, 20U);
+            env->LastVdevStartLen = bodyLen;
+            if (bodyLen >= 152U) {
+                env->LastVdevStartHeOps     = ReadLe32(body, 120U);
+                env->LastVdevStartFreq      = ReadLe32(body, 136U);
+                env->LastVdevStartCenter1   = ReadLe32(body, 140U);
+                env->LastVdevStartCenter2   = ReadLe32(body, 144U);
+                env->LastVdevStartChanInfo  = ReadLe32(body, 148U);
+            }
             memset(resp, 0, sizeof(resp));
             WriteLe32(resp, 0U, UKE_WMITLV_SET_HDR(0x0025U, 40U));
             WriteLe32(resp, 16U, 0U);
@@ -6075,6 +6145,11 @@ static void MockS7ProcessCe3(MOCK_S7_ENV *env, UKE_WMI_CTX *wmi)
         } else if (cmdId == UKE_WMI_PEER_ASSOC_CMDID) {
             env->PeerAssocSeen++;
             env->LastPeerAssocFlags = ReadLe32(body, 24U);
+            env->LastPeerAssocLen = bodyLen;
+            if (bodyLen >= 148U) {
+                env->LastPeerAssocPhyMode     = ReadLe32(body, 60U);
+                env->LastPeerAssocHeMcsCount  = ReadLe32(body, 144U);
+            }
         } else if (cmdId == UKE_WMI_VDEV_UP_CMDID) {
             env->VdevUpSeen++;
         } else if (cmdId == UKE_WMI_VDEV_STOP_CMDID) {
@@ -6174,7 +6249,7 @@ static void MockS7ProcessCe3(MOCK_S7_ENV *env, UKE_WMI_CTX *wmi)
                     }
                 }
             } else if (fc0 == 0x00U) {
-                UINT8 resp[48];
+                UINT8 resp[96];
                 if (frameLen <= sizeof(env->LastAssocReq)) {
                     memcpy(env->LastAssocReq, txFrame, frameLen);
                     env->LastAssocReqLen = frameLen;
@@ -6187,7 +6262,24 @@ static void MockS7ProcessCe3(MOCK_S7_ENV *env, UKE_WMI_CTX *wmi)
                 WriteLe16(resp, 24U, 0x0431U);
                 WriteLe16(resp, 26U, 0U);      /* Status = SUCCESS */
                 WriteLe16(resp, 28U, 0xC009U); /* AID = 9 */
-                MockS7InjectMgmtRx(env, resp, 36U, 5180U, -42, 54U);
+                if (env->InjectAssocRespHeCaps != 0U) {
+                    static const UINT8 kVhtCapIe[] = {
+                        191U, 12U, 0xB2U, 0x59U, 0x8AU, 0x33U, 0xFAU, 0xFFU,
+                        0x0CU, 0x03U, 0xFAU, 0xFFU, 0x0CU, 0x23U
+                    };
+                    static const UINT8 kHeCapIe[] = {
+                        255U, 22U, 35U,
+                        0x0BU, 0x09U, 0x10U, 0xDAU, 0x40U, 0x00U,
+                        0x0CU, 0x30U, 0x4CU, 0x89U, 0xFDU, 0xC9U, 0x83U, 0xC8U, 0x0EU, 0x0CU, 0x00U,
+                        0xFAU, 0xFFU, 0xFAU, 0xFFU
+                    };
+                    UINT32 off = 30U;
+                    memcpy(resp + off, kVhtCapIe, sizeof(kVhtCapIe)); off += (UINT32)sizeof(kVhtCapIe);
+                    memcpy(resp + off, kHeCapIe, sizeof(kHeCapIe)); off += (UINT32)sizeof(kHeCapIe);
+                    MockS7InjectMgmtRx(env, resp, off, 5180U, -42, 54U);
+                } else {
+                    MockS7InjectMgmtRx(env, resp, 36U, 5180U, -42, 54U);
+                }
             }
         }
     }
@@ -6688,6 +6780,70 @@ static void TestStage7Wpa3EapAndBssAging(void)
                   "Stage7 WMI_PEER_STA_KICKOUT_EVENTID triggers OnLinkLost & increments counters");
         }
 
+        /* 5c. 5 GHz HE160 connect encodes center1/center2, phymode=20 and two HE MCS entries */
+        {
+            const UINT32 kNeedFlags = UKE_WMI_PEER_FLAG_HE | UKE_WMI_PEER_FLAG_VHT |
+                                      UKE_WMI_PEER_FLAG_LDPC | UKE_WMI_PEER_FLAG_40MHZ |
+                                      UKE_WMI_PEER_FLAG_80MHZ | UKE_WMI_PEER_FLAG_160MHZ;
+            memset(&cp, 0, sizeof(cp));
+            memset(&cr, 0, sizeof(cr));
+            cp.VdevId        = 0U;
+            cp.IsProtected   = 1U;
+            cp.IsMfp         = 1U;
+            cp.ChanFreqMhz   = 5240U;
+            cp.BeaconInterval = 100U;
+            cp.CapInfo       = 0x0431U;
+            cp.TimeoutMs     = 2000U;
+            memcpy(cp.Bssid, env.TargetBssid, 6U);
+            cp.SsidLen = 7U;
+            memcpy(cp.Ssid, "He160AP", 7U);
+            cp.ApHasVht      = 1U;
+            cp.ApHasHe       = 1U;
+            cp.ApBwMhz       = 160U;
+            cp.CenterFreq1Mhz = 5210U;
+            cp.CenterFreq2Mhz = 5250U;
+            cp.ApPhyMode     = UKE_WMI_PHYMODE_11AX_HE160;
+            cp.ApVhtCaps     = 0x338A59B2U;
+            cp.ApHeMacInfo   = 0x10090B00U;
+            cp.ApHeMacInfoExt = 0U;
+            cp.ApHePhyInfo[0] = 0x894C300CU;
+            cp.ApHePhyInfo[1] = 0xFAFF0000U;
+            cp.ApHePhyInfo[2] = 0xFAFFU;
+            cp.ApHeOps       = 0x00007FF8U;
+            env.InjectAssocRespHeCaps = 1U;
+            rc = UkeWmiConnectSta(wmi, &cp, &cr);
+            env.InjectAssocRespHeCaps = 0U;
+            CHECK(rc == UKE_WMI_OK &&
+                  cr.NegotiatedPhyMode == UKE_WMI_PHYMODE_11AX_HE160 &&
+                  cr.NegotiatedCenterFreq1Mhz == 5210U &&
+                  cr.NegotiatedCenterFreq2Mhz == 5250U &&
+                  cr.NegotiatedLinkSpeedKbps == 2401000U,
+                  "Stage7 HE160 connect returns phymode=20, center1=5210, center2=5250, link=2401 Mbps");
+            CHECK(env.LastVdevStartLen == 168U &&
+                  env.LastVdevStartFreq == 5240U &&
+                  env.LastVdevStartCenter1 == 5210U &&
+                  env.LastVdevStartCenter2 == 5250U &&
+                  (env.LastVdevStartChanInfo & 0x3FU) == UKE_WMI_PHYMODE_11AX_HE160 &&
+                  (env.LastVdevStartChanInfo & UKE_WMI_CHAN_INFO_DFS) == 0U &&
+                  env.LastVdevStartHeOps == 0x00007FF8U,
+                  "Stage7 HE160 VDEV_START 168 B: freq=5240 center1=5210 center2=5250 chanmode=20 HE ops");
+            CHECK(env.LastPeerAssocLen == 348U &&
+                  env.LastPeerAssocPhyMode == UKE_WMI_PHYMODE_11AX_HE160 &&
+                  env.LastPeerAssocHeMcsCount == 2U &&
+                  (env.LastPeerAssocFlags & kNeedFlags) == kNeedFlags,
+                  "Stage7 HE160 PEER_ASSOC 348 B: 160 MHz peer flag, phymode=20, 2 HE-MCS entries");
+
+            /* AssocResp without HE/VHT caps downgrades to HT40: Center2 must clear. */
+            memset(&cr, 0, sizeof(cr));
+            env.InjectAssocRespHeCaps = 0U;
+            rc = UkeWmiConnectSta(wmi, &cp, &cr);
+            CHECK(rc == UKE_WMI_OK &&
+                  cr.NegotiatedPhyMode == UKE_WMI_PHYMODE_11NA_HT40 &&
+                  cr.NegotiatedCenterFreq1Mhz == 5210U &&
+                  cr.NegotiatedCenterFreq2Mhz == 0U,
+                  "Stage7 AssocResp downgrade clears NegotiatedCenterFreq2Mhz");
+        }
+
         UkeCeTeardown(&ce);
         free(bar); free(cePool); free(wmi);
     }
@@ -6786,6 +6942,7 @@ typedef struct _MOCK_S8_ENV {
     UINT32        LastRestartBodyLen;
     UINT32        LastRestartFreqMhz;
     UINT32        LastRestartCenter1Mhz;
+    UINT32        LastRestartCenter2Mhz;
     UINT32        LastRestartChanInfo;
     UINT32        VdevUpSeen;
     UINT32        LastVdevUpAssocId;
@@ -6864,6 +7021,7 @@ static void MockS8ProcessCe3(MOCK_S8_ENV *env)
             if (bodyLen >= 160U) {
                 env->LastRestartFreqMhz    = ReadLe32(body, 136U);
                 env->LastRestartCenter1Mhz = ReadLe32(body, 140U);
+                env->LastRestartCenter2Mhz = ReadLe32(body, 144U);
                 env->LastRestartChanInfo   = ReadLe32(body, 148U);
             }
             if (env->FailFirstRestartOnce != 0U) {
@@ -7110,6 +7268,20 @@ static void TestStage8DfsCsaAndAntiDisconnect(void)
               csa.NewChannel == 149U && csa.Count == 2U && csa.NewFreqMhz == 5745U,
               "Stage8 parse Beacon ECSA IE (tag 60): ch 52 -> ch 149 (5745 MHz)");
 
+        /* 3b2. ECSA + WBCS 160 MHz: width=2, seg0=50 (5250 MHz) -> target ch 52 HE160 */
+        {
+            static const UINT8 kEcs160[] = {
+                UKE_WIFI_IE_ECSA, 4U, 0U, 128U, 52U, 1U,
+                UKE_WIFI_IE_WBCS, 3U, 2U, 50U, 0U
+            };
+            CHECK(UkeWifiParseCsaFromIeStream(kEcs160, (UINT32)sizeof(kEcs160), 5180U, &csa) == 1 &&
+                  csa.Valid == 1U && csa.IsExtended == 1U &&
+                  csa.NewChannel == 52U && csa.NewFreqMhz == 5260U &&
+                  csa.NewBwMhz == 160U && csa.NewCenter1Mhz == 0U &&
+                  csa.NewCenter2Mhz == 5250U,
+                  "Stage8 parse ECSA+WBCS width=2 (160 MHz): target 5260 MHz center2=5250 MHz");
+        }
+
         /* 3c. Spectrum Management Action frame (Category 0, Action 4) with CSA IE + Channel Switch Wrapper (196 -> 194) */
         memset(frame, 0, sizeof(frame));
         frame[0] = 0xD0U; /* Mgmt / Action (subtype 13) */
@@ -7225,6 +7397,28 @@ static void TestStage8DfsCsaAndAntiDisconnect(void)
               wmi->CsaSwitchCount == 2U &&
               csaRes.NewPhyMode == UKE_WMI_PHYMODE_11AX_HE20,
               "Stage8 CSA ch 149 gracefully falls back to HE20 if wide-BW VDEV_RESTART is rejected");
+
+        /* 4c. CSA to a 160 MHz channel: restart center1/center2, peer chwidth=3 and 2401 Mbps. */
+        csaP.NewChanFreqMhz = 5500U;
+        csaP.NewCenter1Mhz  = 5530U;
+        csaP.NewCenter2Mhz  = 5570U;
+        csaP.NewBwMhz       = 160U;
+        csaP.CurrentPhyMode = UKE_WMI_PHYMODE_11AX_HE160;
+        rc = UkeWmiStaChannelSwitch(wmi, &csaP, &csaRes);
+        CHECK(rc == UKE_WMI_OK &&
+              env.VdevRestartSeen == 4U &&
+              env.LastRestartBodyLen == 164U &&
+              env.LastRestartFreqMhz == 5500U &&
+              env.LastRestartCenter1Mhz == 5530U &&
+              env.LastRestartCenter2Mhz == 5570U &&
+              (env.LastRestartChanInfo & 0x3FU) == UKE_WMI_PHYMODE_11AX_HE160,
+              "Stage8 CSA to ch100 HE160 sends restart freq=5500 center1=5530 center2=5570 chanmode=20");
+        CHECK(env.LastPeerPhyMode == UKE_WMI_PHYMODE_11AX_HE160 &&
+              env.LastPeerChWidth == 3U &&
+              csaRes.NewPhyMode == UKE_WMI_PHYMODE_11AX_HE160 &&
+              csaRes.NewCenter1Mhz == 5530U && csaRes.NewCenter2Mhz == 5570U &&
+              csaRes.NewLinkSpeedKbps == 2401000U,
+              "Stage8 HE160 CSA updates peer chwidth=3 and reports 2401 Mbps");
 
         UkeCeTeardown(&ce);
         free(bar); free(cePool); free(wmi);
@@ -7600,26 +7794,38 @@ int main(void)
             CHECK(UkeWpssPollDelay(&empty, 1, 0, 0, 0, 0) == expected, "connected idle tier");
         }
         CHECK(empty == 24U, "idle tier saturates");
-        CHECK(UkeWpssPollDelay(&empty, 1, 0, 1, 0, 0) == 15000U && empty == 0U,
-              "TX/IRQ/control event resets adaptive delay");
+        CHECK(UkeWpssPollDelay(&empty, 1, 0, 1, 0, 0) == UKE_WPSS_POLL_IMMEDIATE && empty == 0U,
+              "TX/IRQ/control activity uses immediate poll");
         empty = 24U;
-        CHECK(UkeWpssPollDelay(&empty, 1, 0, 0, 1, 0) == 15000U && empty == 0U,
-              "pending TX or CSA cannot back off");
+        CHECK(UkeWpssPollDelay(&empty, 1, 0, 0, 1, 0) == UKE_WPSS_POLL_IMMEDIATE && empty == 0U,
+              "pending TX or CSA keeps immediate completion polling");
         empty = 24U;
         CHECK(UkeWpssPollDelay(&empty, 1, 1, 0, 0, 0) == 2000U && empty == 0U,
               "data work gets prompt follow-up");
         CHECK(UkeWpssPollDelay(&empty, 0, 0, 0, 0, 0) == 0U, "healthy disconnected parks");
         CHECK(UkeWpssPollDelay(&empty, 0, 0, 0, 0, 1) == 100000U, "disconnected error retries");
         empty = 24U;
-        CHECK(UkeWpssPollDelayEx(&empty, 1, 0, 0, 0, 0, 1) == UKE_WPSS_POLL_DISPLAY_OFF,
+        CHECK(UkeWpssPollDelayEx(&empty, 1, 0, 0, 0, 0, 0, 1) == UKE_WPSS_POLL_DISPLAY_OFF,
               "display-off connected idle backs off to coalescable 2 s poll");
-        CHECK(UkeWpssPollDelayEx(&empty, 1, 0, 1, 0, 0, 1) == UKE_WPSS_POLL_ACTIVE && empty == 0U,
-              "display-off activity restores fast poll");
+        CHECK(UkeWpssPollDelayEx(&empty, 1, 0, 1, 0, 0, 0, 1) == UKE_WPSS_POLL_IMMEDIATE && empty == 0U,
+              "display-off activity keeps immediate poll");
         empty = 24U;
-        CHECK(UkeWpssPollDelayEx(&empty, 1, 1, 0, 0, 0, 1) == UKE_WPSS_POLL_IMMEDIATE && empty == 0U,
+        CHECK(UkeWpssPollDelayEx(&empty, 1, 1, 0, 0, 0, 0, 1) == UKE_WPSS_POLL_IMMEDIATE && empty == 0U,
               "display-off data work stays immediate");
-        CHECK(UkeWpssPollDelayEx(&empty, 0, 0, 0, 0, 0, 1) == 0U,
+        CHECK(UkeWpssPollDelayEx(&empty, 0, 0, 0, 0, 0, 0, 1) == 0U,
               "display-off disconnected still parks");
+        empty = 0U;
+        CHECK(UkeWpssPollDelayEx(&empty, 1, 0, 1, 0, 1, 0, 0) == UKE_WPSS_POLL_ACTIVE,
+              "control-busy suppresses immediate polling despite activity");
+        empty = 0U;
+        CHECK(UkeWpssPollDelayEx(&empty, 1, 0, 0, 1, 1, 0, 0) == UKE_WPSS_POLL_ACTIVE,
+              "control-busy suppresses immediate polling despite tx outstanding");
+        empty = 0U;
+        CHECK(UkeWpssPollDelayEx(&empty, 0, 0, 1, 0, 0, 1, 0) == 100000U,
+              "disconnected control retry keeps 100 ms cadence");
+        empty = 0U;
+        CHECK(UkeWpssPollDelayEx(&empty, 1, 0, 1, 0, 0, 0, 0) == UKE_WPSS_POLL_IMMEDIATE && empty == 0U,
+              "connected activity without control-busy stays immediate");
     }
 
     {

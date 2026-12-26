@@ -1967,9 +1967,11 @@ UINT32 UkeWmiSendScanChanList(
                           UKE_WMI_CHAN_INFO_ALLOW_HE;
             UINT32 maxPwr = (is2g != 0U) ? 20U : 23U;
 #if defined(_KERNEL_MODE) || defined(UKE_KERNEL_BUILD)
-            UINT32 maxBw = (is2g != 0U) ? 40U : ((freq == 5825U) ? 20U : 80U);
+            UINT32 maxBw = (is2g != 0U) ? 40U
+                : (((freq >= 5180U && freq <= 5320U) || (freq >= 5500U && freq <= 5640U)) ? 160U
+                   : ((freq == 5825U) ? 20U : 80U));
             UINT32 regInfo1 = (maxPwr << 8U) | (maxPwr << 16U); /* max_power + max_reg_power (stock send_scan_chan_list_cmd_tlv) */
-            UINT32 regInfo2 = (maxPwr << 8U) | (maxBw << 16U);  /* max_reg_power + max_bw (80 MHz 5G / 40 MHz 2G) */
+            UINT32 regInfo2 = (maxPwr << 8U) | (maxBw << 16U);  /* max_reg_power + max_bw (160 MHz 5G / 40 MHz 2G) */
 #else
             UINT32 regInfo1 = (maxPwr << 16U);
             UINT32 regInfo2 = (maxPwr << 8U) | (0x01U << 16U); /* max_tx_power + 20 MHz bw (0x01) */
@@ -3769,10 +3771,71 @@ static UINT32 UkeWmi5gCenter80ForFreq(UINT32 freqMhz)
     return 0U;
 }
 
+static UINT32 UkeWmi5gCenter160ForFreq(UINT32 freqMhz)
+{
+    /* 5 GHz contiguous 160 MHz blocks: ch36-64 (5250 MHz) and ch100-128 (5570 MHz). */
+    if (freqMhz >= 5180U && freqMhz <= 5320U) { return 5250U; }
+    if (freqMhz >= 5500U && freqMhz <= 5640U) { return 5570U; }
+    return 0U;
+}
+
+static UINT32 UkeWmi5gSegFreq(UINT32 segIdx)
+{
+    if (segIdx >= 36U && segIdx <= 177U) {
+        return 5000U + segIdx * 5U;
+    }
+    return 0U;
+}
+
+/*
+ * Decode 5 GHz VHT Operation Information (VHT Operation IE 192, or the
+ * conditional HE Operation VHT Operation Information at val[6..8]).
+ * APs may encode a contiguous 160 MHz BSS either as:
+ *   - width=1, CCFS0=primary 80 MHz center, CCFS1=160 MHz center, or
+ *   - width=2, CCFS0=160 MHz center, CCFS1=0.
+ * For 80 MHz: width=1 (or legacy width=2/3) with CCFS0=80 MHz center.
+ */
+static int UkeWmiDecode5gVhtOper(
+    UINT32 chanFreqMhz,
+    UINT8 width,
+    UINT8 seg0,
+    UINT8 seg1,
+    UINT32 *outBwMhz,
+    UINT32 *outCenter1Mhz,
+    UINT32 *outCenter2Mhz
+)
+{
+    UINT32 c80  = UkeWmi5gCenter80ForFreq(chanFreqMhz);
+    UINT32 c160 = UkeWmi5gCenter160ForFreq(chanFreqMhz);
+    UINT32 seg0Freq = UkeWmi5gSegFreq((UINT32)seg0);
+    UINT32 seg1Freq = UkeWmi5gSegFreq((UINT32)seg1);
+
+    if (outBwMhz != 0)      { *outBwMhz = 0U; }
+    if (outCenter1Mhz != 0) { *outCenter1Mhz = chanFreqMhz; }
+    if (outCenter2Mhz != 0) { *outCenter2Mhz = 0U; }
+    if (c80 == 0U || width == 0U || width > 3U || seg0Freq == 0U) {
+        return 0;
+    }
+    if (c160 != 0U && width <= 2U && (seg0Freq == c160 || seg1Freq == c160)) {
+        if (outBwMhz != 0)      { *outBwMhz = 160U; }
+        if (outCenter1Mhz != 0) { *outCenter1Mhz = c80; }
+        if (outCenter2Mhz != 0) { *outCenter2Mhz = c160; }
+        return 1;
+    }
+    if (seg0Freq == c80) {
+        if (outBwMhz != 0)      { *outBwMhz = 80U; }
+        if (outCenter1Mhz != 0) { *outCenter1Mhz = c80; }
+        return 1;
+    }
+    return 0;
+}
+
 static UINT32 UkeWmiPhyModeToLinkSpeedKbps(UINT32 phyMode)
 {
     switch (phyMode) {
+    case UKE_WMI_PHYMODE_11AX_HE160:   return 2401000U; /* 2x2 160 MHz MCS 11 0.8us GI */
     case UKE_WMI_PHYMODE_11AX_HE80:    return 1201000U; /* 2x2 80 MHz MCS 11 0.8us GI */
+    case UKE_WMI_PHYMODE_11AC_VHT160:  return 1733000U; /* 2x2 160 MHz MCS 9 SGI */
     case UKE_WMI_PHYMODE_11AC_VHT80:   return 866700U;  /* 2x2 80 MHz MCS 9 SGI */
     case UKE_WMI_PHYMODE_11AX_HE40:
     case UKE_WMI_PHYMODE_11AX_HE40_2G: return 573500U;  /* 2x2 40 MHz MCS 11 */
@@ -3796,6 +3859,7 @@ void UkeWmiPopulatePlanFromApIes(
     UINT32 is5g = (chanFreqMhz >= 4900U) ? 1U : 0U;
     UINT32 bwMhz = 20U;
     UINT32 center1 = chanFreqMhz;
+    UINT32 center2 = 0U;
     const UINT8 *val = 0;
     UINT32 valLen = 0U;
 
@@ -3807,6 +3871,7 @@ void UkeWmiPopulatePlanFromApIes(
     ioParams->ApHasHe        = 0U;
     ioParams->ApBwMhz        = 20U;
     ioParams->CenterFreq1Mhz = chanFreqMhz;
+    ioParams->CenterFreq2Mhz = 0U;
     ioParams->ApVhtCaps      = 0U;
     ioParams->ApHeMacInfo    = 0U;
     ioParams->ApHeMacInfoExt = 0U;
@@ -3842,15 +3907,12 @@ void UkeWmiPopulatePlanFromApIes(
 
     /* 3. IE 192: VHT Operation (5 GHz 80 MHz center frequency) */
     if (is5g != 0U && UkeWmiFindIe(ieStream, ieStreamLen, 192U, 0U, &val, &valLen) && valLen >= 3U) {
-        UINT8 vhtWidth = val[0];
-        UINT8 seg0 = val[1];
-        if (vhtWidth >= 1U && seg0 >= 36U && seg0 <= 177U) {
-            UINT32 c80 = UkeWmi5gCenter80ForFreq(chanFreqMhz);
-            UINT32 segFreq = 5000U + ((UINT32)seg0 * 5U);
-            if (c80 != 0U && (segFreq == c80 || vhtWidth >= 1U)) {
-                bwMhz = 80U;
-                center1 = c80;
-            }
+        UINT32 vbw = 0U, vc1 = chanFreqMhz, vc2 = 0U;
+        if (UkeWmiDecode5gVhtOper(chanFreqMhz, val[0], val[1], val[2], &vbw, &vc1, &vc2) &&
+            vbw > bwMhz) {
+            bwMhz = vbw;
+            center1 = vc1;
+            center2 = vc2;
         }
     }
 
@@ -3867,6 +3929,17 @@ void UkeWmiPopulatePlanFromApIes(
     /* 5. Ext IE 255/36: HE Operation */
     if (UkeWmiFindIe(ieStream, ieStreamLen, 255U, 36U, &val, &valLen) && valLen >= 4U) {
         ioParams->ApHeOps = UkeWmiReadLe32(val + 0U);
+        /* VHT Operation Information is present when HE Operation Parameters bit14 (0x4000) is set. */
+        if (is5g != 0U && ioParams->ApHasHe != 0U && valLen >= 9U &&
+            (ioParams->ApHeOps & 0x00004000U) != 0U) {
+            UINT32 hbw = 0U, hc1 = chanFreqMhz, hc2 = 0U;
+            if (UkeWmiDecode5gVhtOper(chanFreqMhz, val[6], val[7], val[8], &hbw, &hc1, &hc2) &&
+                hbw > bwMhz) {
+                bwMhz = hbw;
+                center1 = hc1;
+                center2 = hc2;
+            }
+        }
         if (is5g != 0U && ioParams->ApHasHe != 0U && bwMhz < 80U) {
             UINT32 c80 = UkeWmi5gCenter80ForFreq(chanFreqMhz);
             /* If AP HE PHY indicates 40/80 MHz on 5 GHz (bit 2 of phy[0]) and VHT Op didn't restrict to 20/40 */
@@ -3880,11 +3953,13 @@ void UkeWmiPopulatePlanFromApIes(
     /* Select exact QCA6750 WMI_CHAN_MODE_* phymode */
     if (is5g != 0U) {
         if (ioParams->ApHasHe != 0U) {
-            ioParams->ApPhyMode = (bwMhz >= 80U) ? UKE_WMI_PHYMODE_11AX_HE80
+            ioParams->ApPhyMode = (bwMhz >= 160U) ? UKE_WMI_PHYMODE_11AX_HE160
+                                : (bwMhz >= 80U) ? UKE_WMI_PHYMODE_11AX_HE80
                                 : (bwMhz >= 40U) ? UKE_WMI_PHYMODE_11AX_HE40
                                                  : UKE_WMI_PHYMODE_11AX_HE20;
         } else if (ioParams->ApHasVht != 0U) {
-            ioParams->ApPhyMode = (bwMhz >= 80U) ? UKE_WMI_PHYMODE_11AC_VHT80
+            ioParams->ApPhyMode = (bwMhz >= 160U) ? UKE_WMI_PHYMODE_11AC_VHT160
+                                : (bwMhz >= 80U) ? UKE_WMI_PHYMODE_11AC_VHT80
                                 : (bwMhz >= 40U) ? UKE_WMI_PHYMODE_11AC_VHT40
                                                  : UKE_WMI_PHYMODE_11AC_VHT20;
         } else {
@@ -3899,6 +3974,7 @@ void UkeWmiPopulatePlanFromApIes(
     }
     ioParams->ApBwMhz        = (UINT8)bwMhz;
     ioParams->CenterFreq1Mhz = center1;
+    ioParams->CenterFreq2Mhz = center2;
 }
 
 UINT32 UkeWmiBuild80211AssocReqEx(
@@ -4315,6 +4391,7 @@ UINT32 UkeWmiStaPrepareChannel(
     UINT32 timeoutMs;
     UINT32 reqPhy;
     UINT32 reqCenter1;
+    UINT32 reqCenter2;
     UINT32 isDfs;
     UINT32 rc;
 
@@ -4343,6 +4420,8 @@ UINT32 UkeWmiStaPrepareChannel(
     reqPhy     = (p->ApPhyMode != 0U) ? p->ApPhyMode
                : ((is5g != 0U) ? UKE_WMI_PHYMODE_11NA_HT20 : UKE_WMI_PHYMODE_11NG_HT20);
     reqCenter1 = (p->CenterFreq1Mhz != 0U) ? p->CenterFreq1Mhz : p->ChanFreqMhz;
+    reqCenter2 = (reqPhy == UKE_WMI_PHYMODE_11AX_HE160 ||
+                  reqPhy == UKE_WMI_PHYMODE_11AC_VHT160) ? p->CenterFreq2Mhz : 0U;
     isDfs      = ((p->ChanFreqMhz >= 5260U && p->ChanFreqMhz <= 5320U) ||
                   (p->ChanFreqMhz >= 5500U && p->ChanFreqMhz <= 5720U)) ? 1U : 0U;
 
@@ -4351,6 +4430,7 @@ UINT32 UkeWmiStaPrepareChannel(
     startP.IsRestart      = 0U;
     startP.ChanFreqMhz    = p->ChanFreqMhz;
     startP.CenterFreq1Mhz = reqCenter1;
+    startP.CenterFreq2Mhz = reqCenter2;
     startP.PhyMode        = reqPhy;
     startP.BeaconInterval = (p->BeaconInterval != 0U) ? (UINT32)p->BeaconInterval : 100U;
     startP.DtimPeriod     = 1U;
@@ -4374,6 +4454,7 @@ UINT32 UkeWmiStaPrepareChannel(
     if (rc == UKE_WMI_ERR_VDEV_START_STATUS &&
         reqPhy != UKE_WMI_PHYMODE_11NA_HT20 && reqPhy != UKE_WMI_PHYMODE_11NG_HT20) {
         startP.CenterFreq1Mhz = p->ChanFreqMhz;
+        startP.CenterFreq2Mhz = 0U;
         startP.PhyMode        = (is5g != 0U) ? UKE_WMI_PHYMODE_11NA_HT20 : UKE_WMI_PHYMODE_11NG_HT20;
         startP.HeOps          = 0U;
         rc = UkeWmiSendVdevStart(ctx, &startP);
@@ -4392,6 +4473,9 @@ UINT32 UkeWmiStaPrepareChannel(
 
     if (outStartPhyMode != 0) { *outStartPhyMode = startP.PhyMode; }
     if (outStartCenter1 != 0) { *outStartCenter1 = startP.CenterFreq1Mhz; }
+    if (outResult != 0) {
+        outResult->NegotiatedCenterFreq2Mhz = startP.CenterFreq2Mhz;
+    }
 
     /* Arm Auth/Assoc RX capture for target BSSID */
     UkeWmiCopyMem(ctx->ConnectTargetBssid, p->Bssid, 6U);
@@ -4608,7 +4692,8 @@ UINT32 UkeWmiStaAssocAndUp(
 
         if (negPhy >= UKE_WMI_PHYMODE_11AX_HE20 && respHasHe == 0U) {
             if (is5g != 0U && respHasVht != 0U) {
-                negPhy = (bwMhz >= 80U) ? UKE_WMI_PHYMODE_11AC_VHT80
+                negPhy = (bwMhz >= 160U) ? UKE_WMI_PHYMODE_11AC_VHT160
+                       : (bwMhz >= 80U) ? UKE_WMI_PHYMODE_11AC_VHT80
                        : (bwMhz >= 40U) ? UKE_WMI_PHYMODE_11AC_VHT40
                                         : UKE_WMI_PHYMODE_11AC_VHT20;
             } else {
@@ -4634,7 +4719,9 @@ UINT32 UkeWmiStaAssocAndUp(
             assocP.PeerFlags |= UKE_WMI_PEER_FLAG_40MHZ;
         }
         if (negPhy == UKE_WMI_PHYMODE_11AC_VHT80 || negPhy == UKE_WMI_PHYMODE_11AX_HE80) {
-            assocP.PeerFlags |= (UKE_WMI_PEER_FLAG_40MHZ | UKE_WMI_PEER_FLAG_80MHZ);
+            assocP.PeerFlags |= UKE_WMI_PEER_FLAG_80MHZ;
+        } else if (negPhy == UKE_WMI_PHYMODE_11AC_VHT160 || negPhy == UKE_WMI_PHYMODE_11AX_HE160) {
+            assocP.PeerFlags |= (UKE_WMI_PEER_FLAG_80MHZ | UKE_WMI_PEER_FLAG_160MHZ);
         }
         if (is5g != 0U && (respHasVht != 0U || respHasHe != 0U) && negPhy >= UKE_WMI_PHYMODE_11AC_VHT20) {
             assocP.PeerFlags     |= (UKE_WMI_PEER_FLAG_VHT | UKE_WMI_PEER_FLAG_LDPC);
@@ -4655,7 +4742,7 @@ UINT32 UkeWmiStaAssocAndUp(
             assocP.HeCapPhyInfo[1] = negHePhy1;
             assocP.HeCapPhyInfo[2] = negHePhy2;
             assocP.HeOps           = negHeOps;
-            assocP.HeMcsCount      = 1U;
+            assocP.HeMcsCount      = (negPhy == UKE_WMI_PHYMODE_11AX_HE160) ? 2U : 1U;
             assocP.HeRxMcsMap      = 0x0000FFFAU;
             assocP.HeTxMcsMap      = 0x0000FFFAU;
         }
@@ -4680,6 +4767,10 @@ UINT32 UkeWmiStaAssocAndUp(
         if (outResult != 0) {
             outResult->NegotiatedPhyMode       = negPhy;
             outResult->NegotiatedCenterFreq1Mhz = startCenter1;
+            if (negPhy != UKE_WMI_PHYMODE_11AX_HE160 &&
+                negPhy != UKE_WMI_PHYMODE_11AC_VHT160) {
+                outResult->NegotiatedCenterFreq2Mhz = 0U;
+            }
             outResult->NegotiatedLinkSpeedKbps = UkeWmiPhyModeToLinkSpeedKbps(negPhy);
         }
 
@@ -4782,6 +4873,7 @@ UINT32 UkeWmiStaChannelSwitch(
     UINT32 reqBw;
     UINT32 targetPhy;
     UINT32 targetCenter1;
+    UINT32 targetCenter2;
     UINT32 chWidth;
     UINT32 timeoutMs;
     UINT32 rc;
@@ -4808,10 +4900,11 @@ UINT32 UkeWmiStaChannelSwitch(
     hasVht = (p->CurrentPhyMode >= UKE_WMI_PHYMODE_11AC_VHT20 &&
               p->CurrentPhyMode <= UKE_WMI_PHYMODE_11AC_VHT160) ? 1U : 0U;
 
-    if (p->CurrentPhyMode == UKE_WMI_PHYMODE_11AX_HE80 ||
-        p->CurrentPhyMode == UKE_WMI_PHYMODE_11AC_VHT80 ||
-        p->CurrentPhyMode == UKE_WMI_PHYMODE_11AX_HE160 ||
+    if (p->CurrentPhyMode == UKE_WMI_PHYMODE_11AX_HE160 ||
         p->CurrentPhyMode == UKE_WMI_PHYMODE_11AC_VHT160) {
+        curBw = 160U;
+    } else if (p->CurrentPhyMode == UKE_WMI_PHYMODE_11AX_HE80 ||
+               p->CurrentPhyMode == UKE_WMI_PHYMODE_11AC_VHT80) {
         curBw = 80U;
     } else if (p->CurrentPhyMode == UKE_WMI_PHYMODE_11AX_HE40 ||
                p->CurrentPhyMode == UKE_WMI_PHYMODE_11AX_HE40_2G ||
@@ -4825,12 +4918,20 @@ UINT32 UkeWmiStaChannelSwitch(
 
     reqBw = (p->NewBwMhz != 0U) ? p->NewBwMhz : curBw;
     targetCenter1 = p->NewChanFreqMhz;
+    targetCenter2 = 0U;
     chWidth = 0U;
 
     if (is5g != 0U) {
         UINT32 c80 = UkeWmi5gCenter80ForFreq(p->NewChanFreqMhz);
-        if (reqBw >= 80U && c80 != 0U && (hasHe != 0U || hasVht != 0U)) {
+        UINT32 c160 = UkeWmi5gCenter160ForFreq(p->NewChanFreqMhz);
+        if (reqBw >= 160U && c80 != 0U && c160 != 0U && (hasHe != 0U || hasVht != 0U)) {
             targetCenter1 = (p->NewCenter1Mhz != 0U) ? p->NewCenter1Mhz : c80;
+            targetCenter2 = (p->NewCenter2Mhz != 0U) ? p->NewCenter2Mhz : c160;
+            targetPhy = (hasHe != 0U) ? UKE_WMI_PHYMODE_11AX_HE160 : UKE_WMI_PHYMODE_11AC_VHT160;
+            chWidth = 3U; /* 160 MHz */
+        } else if (reqBw >= 80U && c80 != 0U && (hasHe != 0U || hasVht != 0U)) {
+            targetCenter1 = (p->NewCenter1Mhz != 0U) ? p->NewCenter1Mhz : c80;
+            targetCenter2 = 0U;
             targetPhy = (hasHe != 0U) ? UKE_WMI_PHYMODE_11AX_HE80 : UKE_WMI_PHYMODE_11AC_VHT80;
             chWidth = 2U; /* 80 MHz */
         } else if (reqBw >= 40U && p->NewCenter1Mhz != 0U && p->NewCenter1Mhz != p->NewChanFreqMhz) {
@@ -4858,6 +4959,7 @@ UINT32 UkeWmiStaChannelSwitch(
     restartP.IsRestart      = 1U;
     restartP.ChanFreqMhz    = p->NewChanFreqMhz;
     restartP.CenterFreq1Mhz = targetCenter1;
+    restartP.CenterFreq2Mhz = targetCenter2;
     restartP.PhyMode        = targetPhy;
     restartP.BeaconInterval = (p->BeaconInterval != 0U) ? p->BeaconInterval : 100U;
     restartP.DtimPeriod     = 1U;
@@ -4879,11 +4981,13 @@ UINT32 UkeWmiStaChannelSwitch(
     if (rc == UKE_WMI_ERR_VDEV_START_STATUS && chWidth > 0U) {
         /* Fallback to 20 MHz on target channel if wide BW restart rejected by FW */
         targetCenter1           = p->NewChanFreqMhz;
+        targetCenter2           = 0U;
         targetPhy               = (is5g != 0U)
             ? ((hasHe != 0U) ? UKE_WMI_PHYMODE_11AX_HE20 : UKE_WMI_PHYMODE_11NA_HT20)
             : ((hasHe != 0U) ? UKE_WMI_PHYMODE_11AX_HE20_2G : UKE_WMI_PHYMODE_11NG_HT20);
         chWidth                 = 0U;
         restartP.CenterFreq1Mhz = targetCenter1;
+        restartP.CenterFreq2Mhz = 0U;
         restartP.PhyMode        = targetPhy;
         rc = UkeWmiSendVdevStart(ctx, &restartP);
         if (rc == UKE_WMI_OK) {
@@ -4914,6 +5018,7 @@ UINT32 UkeWmiStaChannelSwitch(
         outResult->WmiError         = UKE_WMI_OK;
         outResult->NewChanFreqMhz   = p->NewChanFreqMhz;
         outResult->NewCenter1Mhz    = targetCenter1;
+        outResult->NewCenter2Mhz    = targetCenter2;
         outResult->NewPhyMode       = targetPhy;
         outResult->NewLinkSpeedKbps = UkeWmiPhyModeToLinkSpeedKbps(targetPhy);
     }

@@ -360,9 +360,19 @@ static void UkeWifiParseCsaWidthHint(
     if (wbcs != 0 && wbcsLen >= 3U && IoCsa->NewFreqMhz >= 4900U) {
         UINT8 width = wbcs[0];
         UINT8 seg0  = wbcs[1];
+        UINT8 seg1  = wbcs[2];
         if (width >= 1U && seg0 >= 36U && seg0 <= 177U) {
             UINT32 seg0Freq = UkeWifiChannelToFreq(UKE_WIFI_BAND_ID_5000, (UINT32)seg0);
-            if (seg0Freq != 0U) {
+            UINT32 seg1Freq = (seg1 >= 36U && seg1 <= 177U)
+                ? UkeWifiChannelToFreq(UKE_WIFI_BAND_ID_5000, (UINT32)seg1) : 0U;
+            UINT32 c160 = 0U;
+            if (IoCsa->NewFreqMhz >= 5180U && IoCsa->NewFreqMhz <= 5320U) { c160 = 5250U; }
+            else if (IoCsa->NewFreqMhz >= 5500U && IoCsa->NewFreqMhz <= 5640U) { c160 = 5570U; }
+            if (c160 != 0U && width <= 2U && (seg0Freq == c160 || seg1Freq == c160)) {
+                IoCsa->NewBwMhz      = 160U;
+                IoCsa->NewCenter1Mhz = 0U; /* resolved by WMI from target primary channel */
+                IoCsa->NewCenter2Mhz = c160;
+            } else if (seg0Freq != 0U) {
                 IoCsa->NewBwMhz = 80U;
                 IoCsa->NewCenter1Mhz = seg0Freq;
             }

@@ -126,8 +126,8 @@
     },
     {
       "path": "docs/driver-status.md",
-      "size": 8891,
-      "sha256": "dac2ac7b4c9cd6db6be68daa5606f8b3314ce17b3f763dd44b2e3a9e1031d9fa"
+      "size": 8956,
+      "sha256": "35e213f0524a84d1494714658d6fee18cc7cdeeb983f6af4d61722305b73f201"
     },
     {
       "path": "docs/firmware.md",
@@ -161,8 +161,8 @@
     },
     {
       "path": "docs/zh-CN/driver-status.md",
-      "size": 9619,
-      "sha256": "c79d2391613956cee398ecbc949560b3e186d71b416c92f3e144d49429f517b4"
+      "size": 9684,
+      "sha256": "3348a4c3c3641827effde494f23d85b3cec124fe4d587dac20ba9d61e13f6271"
     },
     {
       "path": "docs/zh-CN/firmware.md",
@@ -1831,8 +1831,8 @@
     },
     {
       "path": "drivers/uke-wpss/README.md",
-      "size": 1950,
-      "sha256": "3f73b1d000947a59068e94aba4bf7091e26f797d060aa5e1d3f4951646463777"
+      "size": 2571,
+      "sha256": "d7cccae5d0afb9b2b583a6caec6c6cf323cf8d2b014af79c784d37b54587547a"
     },
     {
       "path": "drivers/uke-wpss/build.py",
@@ -1842,12 +1842,12 @@
     {
       "path": "drivers/uke-wpss/inf/uke_wpss.inf",
       "size": 2118,
-      "sha256": "0c31147f9890b0f570097721e06db65da73dfca68e519309a914a9ac97331627"
+      "sha256": "c097d1d572a93985f1c37d48f24caff121b1af023dfe1cdc12f574ce3ab6cd5d"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss.c",
-      "size": 244665,
-      "sha256": "1a5a4efe653636c353aab2a455576c354a3750db2434788b0dac7a7fb0a04a37"
+      "size": 245066,
+      "sha256": "41f48656b1f50968c3091d92c0264d5dc2293280da72dd48534e349c694a9138"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_ce.c",
@@ -1876,8 +1876,8 @@
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_host_test.c",
-      "size": 395200,
-      "sha256": "f0448ed42595b8ec9c261e476bce0afb156b1aad63571be60a1e4224309b3b9b"
+      "size": 406487,
+      "sha256": "230ef6ac1f9beee6972fec8a8c34141d1c5c9200b473ecdafd99dfa00302d33d"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_hw.c",
@@ -1916,8 +1916,8 @@
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_poll.h",
-      "size": 2136,
-      "sha256": "85733e357cec41160956320b0521abb84808a4d5ba69b1efe2d3bbba3767f754"
+      "size": 2643,
+      "sha256": "72dc587e539ae17f1edcccb300b8c59c2faebf2b3bba43bd8c0894ad33f342c7"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_power.c",
@@ -1966,28 +1966,28 @@
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_wifi_util.c",
-      "size": 53641,
-      "sha256": "c822cbd470dab70663cbd3debdb7155df021c5a22f237202b0781f3bcb14497f"
+      "size": 54310,
+      "sha256": "b76989008989dea6bbd5e860cdb8fcd0e50234a3d952b430d45fc031c3bcb86e"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_wifi_util.h",
-      "size": 15991,
-      "sha256": "f109439959205942882507e48cf037bbcd3542967bc1eae18d663c546ce2de2b"
+      "size": 16088,
+      "sha256": "e1e0ce747e263f390ec318b278877623f970632285b669d463fbbe797a344cac"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_wificx.cpp",
-      "size": 217965,
-      "sha256": "d10c348488d75cd60ad5490253b5df855da96c28b1582d93962a13f0bf2ac2cb"
+      "size": 218666,
+      "sha256": "9f517d751c04d309ac51f1c8d1bc59b7c3208651caedae25eb8a1ccc4e97fc77"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_wmi.c",
-      "size": 173963,
-      "sha256": "d51666f7ffe6097e09c50311f97b488ee81489a7942db65f43fa825357cf5457"
+      "size": 178406,
+      "sha256": "45a7d502048b3e0f3cc2df7f92315f59477c391cb672ba9d6830c93c611f8a38"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_wmi.h",
-      "size": 42641,
-      "sha256": "40cdfa41cb975279be0190e9e8fa9758c6b49962d98b8b28bd3afcbf76996f84"
+      "size": 42966,
+      "sha256": "bdddc28bd80b9f77c1f1c97021595a2806e97b263f7a3011dbbc4e7478965d50"
     },
     {
       "path": "drivers/uke-wpss/tests/uke_wpss_power_test.c",
@@ -2111,8 +2111,8 @@
     },
     {
       "path": "tools/manifest/drivers.json",
-      "size": 26624,
-      "sha256": "1203f06a6a1b720ef62ddf25d13e5ae239332d1c19b5ea58d23aad601aa7df08"
+      "size": 26689,
+      "sha256": "19e2a4045efd831b45f26882f06925242fa7c4925f4aa33d8bd8f56f3ed71936"
     },
     {
       "path": "tools/manifest/references.json",
