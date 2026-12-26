@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-17T21:04:47",
+  "generated_at": "2026-12-26T22:26:27",
   "woa_root": "redacted-local-workspace",
   "repo_root": "redacted-local-workspace",
   "file_count": 427,
@@ -126,8 +126,8 @@
     },
     {
       "path": "docs/driver-status.md",
-      "size": 8956,
-      "sha256": "35e213f0524a84d1494714658d6fee18cc7cdeeb983f6af4d61722305b73f201"
+      "size": 9097,
+      "sha256": "dd3c5e3640181113ca9ebb3485a24df1b2f64903fa5ba62d1dfd0bf54a2cd586"
     },
     {
       "path": "docs/firmware.md",
@@ -161,8 +161,8 @@
     },
     {
       "path": "docs/zh-CN/driver-status.md",
-      "size": 9684,
-      "sha256": "3348a4c3c3641827effde494f23d85b3cec124fe4d587dac20ba9d61e13f6271"
+      "size": 9825,
+      "sha256": "ad9813fc3b73dda1fce3e47074d67a621878738ebba0195180d3c37f5a2c2fed"
     },
     {
       "path": "docs/zh-CN/firmware.md",
@@ -1831,8 +1831,8 @@
     },
     {
       "path": "drivers/uke-wpss/README.md",
-      "size": 2571,
-      "sha256": "d7cccae5d0afb9b2b583a6caec6c6cf323cf8d2b014af79c784d37b54587547a"
+      "size": 3951,
+      "sha256": "01510dded763b613352effc8d26083475f71780381146ddea2eb15a9e3af7a09"
     },
     {
       "path": "drivers/uke-wpss/build.py",
@@ -1842,12 +1842,12 @@
     {
       "path": "drivers/uke-wpss/inf/uke_wpss.inf",
       "size": 2118,
-      "sha256": "c097d1d572a93985f1c37d48f24caff121b1af023dfe1cdc12f574ce3ab6cd5d"
+      "sha256": "27b4cd1d4bfd4a22bc5d51d5e0609ac7d65d4ece4058ee2bae61ed44e5f30bb3"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss.c",
       "size": 245066,
-      "sha256": "41f48656b1f50968c3091d92c0264d5dc2293280da72dd48534e349c694a9138"
+      "sha256": "d8cccc8fa41d4e7889dec444ddfe0ca3206d127e63109acee18002a4b0e76d69"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_ce.c",
@@ -1876,8 +1876,8 @@
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_host_test.c",
-      "size": 406487,
-      "sha256": "230ef6ac1f9beee6972fec8a8c34141d1c5c9200b473ecdafd99dfa00302d33d"
+      "size": 411155,
+      "sha256": "db2d49776559d00ef8a83c60d8ef635444247cc9ee75fdd6b69551bc2d3e65d2"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_hw.c",
@@ -1976,18 +1976,18 @@
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_wificx.cpp",
-      "size": 218666,
-      "sha256": "9f517d751c04d309ac51f1c8d1bc59b7c3208651caedae25eb8a1ccc4e97fc77"
+      "size": 219196,
+      "sha256": "533c169102efe7f072d5808b8736499135d0bd4fb854778b918b90983f5ff1a8"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_wmi.c",
-      "size": 178406,
-      "sha256": "45a7d502048b3e0f3cc2df7f92315f59477c391cb672ba9d6830c93c611f8a38"
+      "size": 183164,
+      "sha256": "e1aae8d01925034431caaf92dea3fe5b346001671f0c273dfeefacbdffb65856"
     },
     {
       "path": "drivers/uke-wpss/src/uke_wpss_wmi.h",
-      "size": 42966,
-      "sha256": "bdddc28bd80b9f77c1f1c97021595a2806e97b263f7a3011dbbc4e7478965d50"
+      "size": 43551,
+      "sha256": "ad84d0d3fdebcaf6b55c1d22e3f332f1e17d95bf41549041db5811e8091ba21d"
     },
     {
       "path": "drivers/uke-wpss/tests/uke_wpss_power_test.c",
@@ -2111,8 +2111,8 @@
     },
     {
       "path": "tools/manifest/drivers.json",
-      "size": 26689,
-      "sha256": "19e2a4045efd831b45f26882f06925242fa7c4925f4aa33d8bd8f56f3ed71936"
+      "size": 26818,
+      "sha256": "e0baa0b8911549c340f0a8b3f64eedd7a6f53de770bf77abcf2f2ae1335da406"
     },
     {
       "path": "tools/manifest/references.json",

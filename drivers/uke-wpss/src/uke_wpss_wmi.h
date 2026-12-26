@@ -615,6 +615,10 @@ typedef struct _UKE_WMI_CTX {
     UINT16                     MgmtRxAssocRespAid;
     UINT16                     MgmtRxAssocRespIeLen;
     UINT8                      MgmtRxAssocRespIes[512];
+    UINT32                     AssocQcnPresent;
+    UINT32                     AssocQcnHeMcs13Supp80;
+    UINT32                     AssocQcnHeMcs13Supp160;
+    UINT32                     AssocHeMcs1213Map;
     UINT32                     MgmtRxDeauthCount;
     UINT16                     MgmtRxDeauthReason;
     UINT16                     ReservedSta3;
@@ -793,6 +797,8 @@ typedef struct _UKE_WMI_PEER_ASSOC_PARAMS {
     UINT32 HeMcsCount;      /* 1 for <=80 MHz, 2 for 160 MHz (80 + 160 MCS entries) */
     UINT32 HeRxMcsMap;      /* e.g. 0x0000FFFA (2x2 MCS 0-11) */
     UINT32 HeTxMcsMap;      /* e.g. 0x0000FFFA (2x2 MCS 0-11) */
+    UINT32 HeRxMcsMap2;     /* second (160 MHz) entry; 0 = reuse first map */
+    UINT32 HeTxMcsMap2;     /* second (160 MHz) entry; 0 = reuse first map */
 } UKE_WMI_PEER_ASSOC_PARAMS;
 
 typedef struct _UKE_WMI_INSTALL_KEY_PARAMS {
@@ -844,6 +850,10 @@ typedef struct _UKE_WMI_STA_CONNECT_RESULT {
     UINT32 NegotiatedCenterFreq1Mhz;
     UINT32 NegotiatedCenterFreq2Mhz;
     UINT32 NegotiatedLinkSpeedKbps;
+    UINT32 NegotiatedHeMcs1213Map; /* AP QCN supp80|supp160<<8 & FW mask */
+    UINT32 AssocQcnPresent;
+    UINT32 AssocQcnSupp80;
+    UINT32 AssocQcnSupp160;
     UINT16 AuthStatus;
     UINT16 AssocStatus;
     UINT16 AssocId;
@@ -1077,6 +1087,7 @@ typedef struct _UKE_WMI_STA_CSA_PARAMS {
     UINT32 NewCenter2Mhz;   /* 0 = auto; 160 MHz center for HE160/VHT160 */
     UINT32 NewBwMhz;        /* 0 = auto, or 20/40/80/160 */
     UINT32 CurrentPhyMode;  /* Current negotiated UKE_WMI_PHYMODE_* */
+    UINT32 HeMcs1213Map;    /* Current 4K-QAM map; 0 = none */
     UINT32 BeaconInterval;
     UINT32 HeOps;
     UINT8  IsMfp;

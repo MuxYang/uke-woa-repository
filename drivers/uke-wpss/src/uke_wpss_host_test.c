@@ -2930,15 +2930,19 @@ static void MockFwProcessTxRings(MOCK_FW_LOOPBACK *fw)
                       ReadLe32(body, 176U) == 2412U &&
                       ReadLe32(body, 176U + ((numCh - 1U) * 4U)) == 5825U,
                       "WMI_START_SCAN TLV[1] 2412..5825 MHz channel array");
-                CHECK(bodyLen == (afterCh + 28U) &&
+                CHECK(bodyLen == (afterCh + 40U) &&
                       ReadLe32(body, afterCh + 0U)  == 0x00130000U &&
                       ReadLe32(body, afterCh + 4U)  == 0x00130000U &&
-                      ReadLe32(body, afterCh + 8U)  == 0x00110000U &&
-                      ReadLe32(body, afterCh + 12U) == 0x00120000U &&
-                      ReadLe32(body, afterCh + 16U) == 0x00110000U &&
-                      ReadLe32(body, afterCh + 20U) == 0x00130000U &&
-                      ReadLe32(body, afterCh + 24U) == 0x00130000U,
-                      "WMI_START_SCAN trailing TLVs [2..8] exact wire order");
+                      ReadLe32(body, afterCh + 8U)  == 0x0011000CU &&
+                      ReadLe32(body, afterCh + 12U) == 0xFD8C08DDU &&
+                      ReadLe32(body, afterCh + 16U) == 0x020901F0U &&
+                      (ReadLe32(body, afterCh + 20U) & 0xFFFFU) == 0x0303U &&
+                      (ReadLe32(body, afterCh + 20U) >> 16U) == 0U &&
+                      ReadLe32(body, afterCh + 24U) == 0x00120000U &&
+                      ReadLe32(body, afterCh + 28U) == 0x00110000U &&
+                      ReadLe32(body, afterCh + 32U) == 0x00130000U &&
+                      ReadLe32(body, afterCh + 36U) == 0x00130000U,
+                      "WMI_START_SCAN trailing TLVs [2..8] + QCN IE exact wire order");
 
                 /* 1. SCAN_STARTED with piggybacked +1 HTC credit trailer */
                 {
@@ -6030,12 +6034,17 @@ typedef struct _MOCK_S7_ENV {
     UINT32        LastPeerAssocLen;
     UINT32        LastPeerAssocPhyMode;
     UINT32        LastPeerAssocHeMcsCount;
+    UINT32        LastPeerAssocHeRxMap0;
+    UINT32        LastPeerAssocHeTxMap0;
+    UINT32        LastPeerAssocHeRxMap1;
+    UINT32        LastPeerAssocHeTxMap1;
     UINT32        SaeCommitTxCount;
     UINT32        SaeConfirmTxCount;
     UINT32        LastAssocReqLen;
     UINT8         LastAssocReq[512];
     UINT32        InjectAntiCloggingOnce;
     UINT32        InjectAssocRespHeCaps;
+    UINT32        InjectAssocRespQcnMcs13;
     UINT32        DropConfirmOnce;
     UINT32        ExpectH2eCommit;
     UINT32        LinkLostCount;
@@ -6143,12 +6152,25 @@ static void MockS7ProcessCe3(MOCK_S7_ENV *env, UKE_WMI_CTX *wmi)
         } else if (cmdId == UKE_WMI_PEER_CREATE_CMDID) {
             env->PeerCreateSeen++;
         } else if (cmdId == UKE_WMI_PEER_ASSOC_CMDID) {
+            UINT32 legCount = ReadLe32(body, 72U);
+            UINT32 htCount  = ReadLe32(body, 76U);
+            UINT32 mapOff   = 252U + 4U + ((legCount + 3U) & ~3U) +
+                              4U + ((htCount + 3U) & ~3U) + 24U + 4U;
             env->PeerAssocSeen++;
             env->LastPeerAssocFlags = ReadLe32(body, 24U);
             env->LastPeerAssocLen = bodyLen;
             if (bodyLen >= 148U) {
                 env->LastPeerAssocPhyMode     = ReadLe32(body, 60U);
                 env->LastPeerAssocHeMcsCount  = ReadLe32(body, 144U);
+                if (bodyLen >= mapOff + 12U) {
+                    env->LastPeerAssocHeRxMap0 = ReadLe32(body, mapOff + 4U);
+                    env->LastPeerAssocHeTxMap0 = ReadLe32(body, mapOff + 8U);
+                }
+                if (env->LastPeerAssocHeMcsCount >= 2U &&
+                    bodyLen >= mapOff + 24U) {
+                    env->LastPeerAssocHeRxMap1 = ReadLe32(body, mapOff + 16U);
+                    env->LastPeerAssocHeTxMap1 = ReadLe32(body, mapOff + 20U);
+                }
             }
         } else if (cmdId == UKE_WMI_VDEV_UP_CMDID) {
             env->VdevUpSeen++;
@@ -6276,6 +6298,14 @@ static void MockS7ProcessCe3(MOCK_S7_ENV *env, UKE_WMI_CTX *wmi)
                     UINT32 off = 30U;
                     memcpy(resp + off, kVhtCapIe, sizeof(kVhtCapIe)); off += (UINT32)sizeof(kVhtCapIe);
                     memcpy(resp + off, kHeCapIe, sizeof(kHeCapIe)); off += (UINT32)sizeof(kHeCapIe);
+                    if (env->InjectAssocRespQcnMcs13 != 0U) {
+                        static const UINT8 kQcnHeMcs13Ie[10] = {
+                            0xDDU, 0x08U, 0x8CU, 0xFDU, 0xF0U, 0x01U,
+                            0x09U, 0x02U, 0x03U, 0x03U
+                        };
+                        memcpy(resp + off, kQcnHeMcs13Ie, sizeof(kQcnHeMcs13Ie));
+                        off += (UINT32)sizeof(kQcnHeMcs13Ie);
+                    }
                     MockS7InjectMgmtRx(env, resp, off, 5180U, -42, 54U);
                 } else {
                     MockS7InjectMgmtRx(env, resp, 36U, 5180U, -42, 54U);
@@ -6832,6 +6862,60 @@ static void TestStage7Wpa3EapAndBssAging(void)
                   env.LastPeerAssocHeMcsCount == 2U &&
                   (env.LastPeerAssocFlags & kNeedFlags) == kNeedFlags,
                   "Stage7 HE160 PEER_ASSOC 348 B: 160 MHz peer flag, phymode=20, 2 HE-MCS entries");
+
+            /* QCN IE advertises HE-MCS12/13 (4K-QAM): 160MHz -> 2882.3 Mbps */
+            memset(&cr, 0, sizeof(cr));
+            env.InjectAssocRespHeCaps = 1U;
+            env.InjectAssocRespQcnMcs13 = 1U;
+            rc = UkeWmiConnectSta(wmi, &cp, &cr);
+            env.InjectAssocRespQcnMcs13 = 0U;
+            CHECK(rc == UKE_WMI_OK &&
+                  cr.NegotiatedPhyMode == UKE_WMI_PHYMODE_11AX_HE160 &&
+                  cr.NegotiatedHeMcs1213Map == 0x0303U &&
+                  cr.AssocQcnPresent == 1U &&
+                  cr.AssocQcnSupp80 == 3U &&
+                  cr.AssocQcnSupp160 == 3U &&
+                  cr.NegotiatedLinkSpeedKbps == 2882300U,
+                  "Stage7 HE160 QCN map=0x303 yields 2882.3 Mbps link");
+            CHECK(env.LastAssocReqLen >= 10U &&
+                  env.LastAssocReq[env.LastAssocReqLen - 10U] == 0xDDU &&
+                  env.LastAssocReq[env.LastAssocReqLen - 9U] == 0x08U &&
+                  env.LastAssocReq[env.LastAssocReqLen - 4U] == 0x09U &&
+                  env.LastAssocReq[env.LastAssocReqLen - 3U] == 0x02U &&
+                  env.LastAssocReq[env.LastAssocReqLen - 2U] == 0x03U &&
+                  env.LastAssocReq[env.LastAssocReqLen - 1U] == 0x03U,
+                  "Stage7 5G HE AssocReq ends with QCN he_mcs13_attr 03 03");
+            CHECK(env.LastPeerAssocLen == 348U &&
+                  env.LastPeerAssocHeMcsCount == 2U &&
+                  env.LastPeerAssocHeRxMap0 == 0x0003FFFAU &&
+                  env.LastPeerAssocHeTxMap0 == 0x0003FFFAU &&
+                  env.LastPeerAssocHeRxMap1 == 0x0003FFFAU &&
+                  env.LastPeerAssocHeTxMap1 == 0x0003FFFAU,
+                  "Stage7 4K HE160 PEER_ASSOC uses 0x3FFFA in both 80/160 entries");
+
+            /* Same QCN capability on 80MHz: 1441.1 Mbps and one HE-MCS entry */
+            {
+                UKE_WMI_STA_CONNECT_PARAMS cp80 = cp;
+                cp80.ApBwMhz = 80U;
+                cp80.CenterFreq1Mhz = 5210U;
+                cp80.CenterFreq2Mhz = 0U;
+                cp80.ApPhyMode = UKE_WMI_PHYMODE_11AX_HE80;
+                memset(&cr, 0, sizeof(cr));
+                env.InjectAssocRespHeCaps = 1U;
+                env.InjectAssocRespQcnMcs13 = 1U;
+                rc = UkeWmiConnectSta(wmi, &cp80, &cr);
+                env.InjectAssocRespQcnMcs13 = 0U;
+                CHECK(rc == UKE_WMI_OK &&
+                      cr.NegotiatedPhyMode == UKE_WMI_PHYMODE_11AX_HE80 &&
+                      cr.NegotiatedCenterFreq2Mhz == 0U &&
+                      cr.NegotiatedHeMcs1213Map == 0x0303U &&
+                      cr.NegotiatedLinkSpeedKbps == 1441100U,
+                      "Stage7 HE80 QCN map=0x303 yields 1441.1 Mbps link");
+                CHECK(env.LastPeerAssocHeMcsCount == 1U &&
+                      env.LastPeerAssocHeRxMap0 == 0x0003FFFAU &&
+                      env.LastPeerAssocHeTxMap0 == 0x0003FFFAU,
+                      "Stage7 4K HE80 PEER_ASSOC uses one 0x3FFFA entry");
+            }
 
             /* AssocResp without HE/VHT caps downgrades to HT40: Center2 must clear. */
             memset(&cr, 0, sizeof(cr));

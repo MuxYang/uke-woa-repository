@@ -270,7 +270,7 @@
       "devices": [
         "ACPI\\UKEW6750"
       ],
-      "verified": "Host tests pass (3282 assertions); PnP status 0 (2.0.37.34); merged PR #41 (HE160) plus PR #44 (D3/skip-cal) build; 5 GHz HE160 2401 Mbps link and DFS/CSA handling including 160 MHz restart remain hardware-verified; 2.4 GHz A/B and multi-day soak tests remain open.",
+      "verified": "Host tests pass (3287 assertions); PnP status 0 (2.0.37.35); merged PR #41 (HE160) plus PR #44 (D3/skip-cal) build; Qualcomm 4K-QAM/HE-MCS12-13 verified on device (160 MHz AP 2882.3 Mbps, 80 MHz AP 1441.1 Mbps; QCN IE parsed, peer map 0x3FFFA); 5 GHz HE160 2401 Mbps link and DFS/CSA handling including 160 MHz restart remain hardware-verified; 2.4 GHz A/B and multi-day soak tests remain open.",
       "limits": "Requires WCN6750 firmware supplied by the user from their own device; firmware is not in this repository.",
       "summary": "QCA6750 Wi-Fi 6E WLAN driver (PIL, QMI, SMMU, WifiCx).",
       "summary_zh": "QCA6750 Wi-Fi 6E WLAN 驱动（PIL、QMI、SMMU、WifiCx）。",
