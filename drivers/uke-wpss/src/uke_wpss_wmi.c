@@ -26,6 +26,16 @@ static const UINT32 g_UkeWmiStockHostAbi[6] = {
     0x00000000U
 };
 
+/*
+ * Qualcomm QCN vendor IE: EID 221, OUI 8c:fd:f0:01, TLV attr 9 (len 2):
+ *   he_mcs_12_13_supp_80 = 0x03, he_mcs_12_13_supp_160 = 0x03.
+ * This is the HE-MCS12/13 (4096-QAM) capability extension used by QCA6750;
+ * standard HE capabilities stop at MCS11.
+ */
+static const UINT8 g_UkeWmiQcnHeMcs13Ie[10] = {
+    0xDDU, 0x08U, 0x8CU, 0xFDU, 0xF0U, 0x01U, 0x09U, 0x02U, 0x03U, 0x03U
+};
+
 /* =========================================================================
  * Pure-C Zero-CRT Helpers
  * ========================================================================= */
@@ -2777,7 +2787,7 @@ UINT32 UkeWmiRunScan(
     /* Build exact 9-TLV WMI_START_SCAN_CMDID (0x3001, Spec 04 Sec.3.4) */
     buf = ctx->CmdScratch;
     {
-        UINT32 totalLen = 172U + (4U + (chanCount * 4U)) + (7U * 4U);
+        UINT32 totalLen = 172U + (4U + (chanCount * 4U)) + (7U * 4U) + 12U;
         if (totalLen > UKE_WMI_CMD_SCRATCH_BYTES) {
             return UKE_WMI_ERR_PKT_TOO_LARGE;
         }
@@ -2821,7 +2831,7 @@ UINT32 UkeWmiRunScan(
     UkeWmiWriteLe32(buf + 68U,  chanCount);                       /* num_chan */
     UkeWmiWriteLe32(buf + 72U,  0U);                              /* num_bssid = 0 (wildcard) */
     UkeWmiWriteLe32(buf + 76U,  0U);                              /* num_ssids = 0 (broadcast) */
-    UkeWmiWriteLe32(buf + 80U,  0U);                              /* ie_len = 0 */
+    UkeWmiWriteLe32(buf + 80U,  10U);                             /* ie_len = QCN MCS12/13 IE */
     UkeWmiWriteLe32(buf + 84U,  (passiveOnly != 0U) ? 0U : 2U);   /* n_probes */
     UkeWmiWriteLe32(buf + 136U, 0U);                              /* num_ext_chan_hint = 0 */
 #if defined(_KERNEL_MODE) || defined(UKE_KERNEL_BUILD)
@@ -2856,9 +2866,13 @@ UINT32 UkeWmiRunScan(
     /* TLV [3]: bssid_list (0x0013, empty) */
     UkeWmiWriteLe32(buf + pos, UKE_WMITLV_SET_HDR(UKE_WMITLV_TAG_ARRAY_FIXED_STRUC, 0U));
     pos += 4U;
-    /* TLV [4]: ie_data (0x0011, empty) */
-    UkeWmiWriteLe32(buf + pos, UKE_WMITLV_SET_HDR(UKE_WMITLV_TAG_ARRAY_BYTE, 0U));
+    /* TLV [4]: ie_data (0x0011), 10 B QCN IE padded to 12 B for 4-byte TLV alignment */
+    UkeWmiWriteLe32(buf + pos, UKE_WMITLV_SET_HDR(UKE_WMITLV_TAG_ARRAY_BYTE, 12U));
     pos += 4U;
+    UkeWmiCopyMem(buf + pos, g_UkeWmiQcnHeMcs13Ie, 10U);
+    pos += 10U;
+    UkeWmiWriteLe16(buf + pos, 0U);
+    pos += 2U;
     /* TLV [5]: ext_chan_hint (0x0012, empty) */
     UkeWmiWriteLe32(buf + pos, UKE_WMITLV_SET_HDR(UKE_WMITLV_TAG_ARRAY_STRUC, 0U));
     pos += 4U;
@@ -3552,9 +3566,17 @@ UINT32 UkeWmiSendPeerAssoc(
     UkeWmiWriteLe32(buf + pos, UKE_WMITLV_SET_HDR(UKE_WMITLV_TAG_ARRAY_STRUC, numHeMcs * 12U));
     pos += 4U;
     for (k = 0U; k < numHeMcs; ++k) {
+        UINT32 rxMap = p->HeRxMcsMap;
+        UINT32 txMap = p->HeTxMcsMap;
+        if (k == 1U && p->HeRxMcsMap2 != 0U) {
+            rxMap = p->HeRxMcsMap2;
+        }
+        if (k == 1U && p->HeTxMcsMap2 != 0U) {
+            txMap = p->HeTxMcsMap2;
+        }
         UkeWmiWriteLe32(buf + pos + 0U, UKE_WMITLV_SET_HDR(UKE_WMITLV_TAG_PEER_HE_MCS, 8U));
-        UkeWmiWriteLe32(buf + pos + 4U, (p->HeRxMcsMap != 0U) ? p->HeRxMcsMap : 0x0000FFFAU);
-        UkeWmiWriteLe32(buf + pos + 8U, (p->HeTxMcsMap != 0U) ? p->HeTxMcsMap : 0x0000FFFAU);
+        UkeWmiWriteLe32(buf + pos + 4U, (rxMap != 0U) ? rxMap : 0x0000FFFAU);
+        UkeWmiWriteLe32(buf + pos + 8U, (txMap != 0U) ? txMap : 0x0000FFFAU);
         pos += 12U;
     }
 
@@ -3760,6 +3782,52 @@ static int UkeWmiFindIe(
     return 0;
 }
 
+static int UkeWmiParseQcnHeMcs13(
+    const UINT8 *ies,
+    UINT32 iesLen,
+    UINT32 *outSupp80,
+    UINT32 *outSupp160
+)
+{
+    UINT32 off = 0U;
+
+    if (outSupp80 != 0) { *outSupp80 = 0U; }
+    if (outSupp160 != 0) { *outSupp160 = 0U; }
+    if (ies == 0) {
+        return 0;
+    }
+    while (off + 2U <= iesLen) {
+        UINT8 id = ies[off];
+        UINT8 len = ies[off + 1U];
+        const UINT8 *val = ies + off + 2U;
+        UINT32 q;
+
+        if (off + 2U + (UINT32)len > iesLen) {
+            break;
+        }
+        if (id == 221U && len >= 6U &&
+            val[0] == 0x8CU && val[1] == 0xFDU &&
+            val[2] == 0xF0U && val[3] == 0x01U) {
+            q = 4U;
+            while (q + 2U <= (UINT32)len) {
+                UINT8 attrId = val[q];
+                UINT8 attrLen = val[q + 1U];
+                if (q + 2U + (UINT32)attrLen > (UINT32)len) {
+                    break;
+                }
+                if (attrId == 9U && attrLen == 2U) {
+                    if (outSupp80 != 0) { *outSupp80 = val[q + 2U]; }
+                    if (outSupp160 != 0) { *outSupp160 = val[q + 3U]; }
+                    return 1;
+                }
+                q += 2U + (UINT32)attrLen;
+            }
+        }
+        off += 2U + (UINT32)len;
+    }
+    return 0;
+}
+
 static UINT32 UkeWmi5gCenter80ForFreq(UINT32 freqMhz)
 {
     if (freqMhz >= 5180U && freqMhz <= 5240U) { return 5210U; }
@@ -3847,6 +3915,21 @@ static UINT32 UkeWmiPhyModeToLinkSpeedKbps(UINT32 phyMode)
     case UKE_WMI_PHYMODE_11AC_VHT20:   return 173300U;
     default:                           return 150000U;  /* 2x2 20 MHz HT20 */
     }
+}
+
+static UINT32 UkeWmiPhyModeToLinkSpeedKbpsEx(UINT32 phyMode, UINT32 heMcs1213Map)
+{
+    if (heMcs1213Map != 0U) {
+        if (phyMode == UKE_WMI_PHYMODE_11AX_HE160 &&
+            (heMcs1213Map & 0xFF00U) != 0U) {
+            return 2882300U; /* 2x2 160 MHz MCS13 0.8us GI (4096-QAM) */
+        }
+        if (phyMode == UKE_WMI_PHYMODE_11AX_HE80 &&
+            (heMcs1213Map & 0x00FFU) != 0U) {
+            return 1441100U; /* 2x2 80 MHz MCS13 0.8us GI (4096-QAM) */
+        }
+    }
+    return UkeWmiPhyModeToLinkSpeedKbps(phyMode);
 }
 
 void UkeWmiPopulatePlanFromApIes(
@@ -4044,7 +4127,8 @@ UINT32 UkeWmiBuild80211AssocReqEx(
     }
 
     /* Fixed 24 B MAC header + 4 B Assoc Req fixed fields (capInfo + listenInterval) */
-    if (outBufCap < (28U + 2U + (UINT32)ssidLen + 10U + 6U + 28U + vhtBytes + heBytes + 9U + rsnIeLen + extraIeLen)) {
+    if (outBufCap < (28U + 2U + (UINT32)ssidLen + 10U + 6U + 28U + vhtBytes + heBytes + 9U + rsnIeLen + extraIeLen +
+        ((enableHe != 0U && is5Ghz != 0U) ? 10U : 0U))) {
         return 0U;
     }
 
@@ -4126,6 +4210,10 @@ UINT32 UkeWmiBuild80211AssocReqEx(
     if (extraIes != 0 && extraIeLen > 0U) {
         UkeWmiCopyMem(outBuf + pos, extraIes, extraIeLen);
         pos += extraIeLen;
+    }
+    if (enableHe != 0U && is5Ghz != 0U) {
+        UkeWmiCopyMem(outBuf + pos, g_UkeWmiQcnHeMcs13Ie, 10U);
+        pos += 10U;
     }
 
     return pos;
@@ -4652,6 +4740,22 @@ UINT32 UkeWmiStaAssocAndUp(
     }
     ctx->ConnectCaptureActive = 0U;
 
+    /* Qualcomm QCN IE in the AP Association Response advertises HE-MCS12/13
+     * (4096-QAM).  supp80 is the <=80MHz map byte and supp160 the 160MHz map
+     * byte.  The QCA6750 5GHz firmware capability mask is 0x0303. */
+    ctx->AssocQcnPresent = 0U;
+    ctx->AssocQcnHeMcs13Supp80 = 0U;
+    ctx->AssocQcnHeMcs13Supp160 = 0U;
+    ctx->AssocHeMcs1213Map = 0U;
+    if (ctx->MgmtRxAssocRespIeLen > 0U &&
+        UkeWmiParseQcnHeMcs13(ctx->MgmtRxAssocRespIes, ctx->MgmtRxAssocRespIeLen,
+            &ctx->AssocQcnHeMcs13Supp80, &ctx->AssocQcnHeMcs13Supp160)) {
+        ctx->AssocQcnPresent = 1U;
+        ctx->AssocHeMcs1213Map =
+            (ctx->AssocQcnHeMcs13Supp80 |
+             (ctx->AssocQcnHeMcs13Supp160 << 8U)) & 0x0303U;
+    }
+
     /* 5. Send WMI_PEER_ASSOC_CMDID (0x6005) using negotiated HT/VHT/HE capabilities */
     if (outResult != 0) { outResult->ConnectStep = 8U; }
     {
@@ -4668,6 +4772,7 @@ UINT32 UkeWmiStaAssocAndUp(
         UINT32 negHeOps   = p->ApHeOps;
         UINT32 negPhy     = startPhyMode;
         UINT32 bwMhz      = (p->ApBwMhz != 0U) ? (UINT32)p->ApBwMhz : 20U;
+        UINT32 heMcs1213Map = 0U;
 
         if (ctx->MgmtRxAssocRespIeLen > 0U) {
             if (is5g != 0U && UkeWmiFindIe(ctx->MgmtRxAssocRespIes, ctx->MgmtRxAssocRespIeLen, 191U, 0U, &ieVal, &ieValLen) && ieValLen >= 12U) {
@@ -4704,6 +4809,12 @@ UINT32 UkeWmiStaAssocAndUp(
         } else if (is5g != 0U && negPhy >= UKE_WMI_PHYMODE_11AC_VHT20 && negPhy < UKE_WMI_PHYMODE_11AX_HE20 && respHasVht == 0U) {
             negPhy = (bwMhz >= 40U) ? UKE_WMI_PHYMODE_11NA_HT40 : UKE_WMI_PHYMODE_11NA_HT20;
         }
+        if (is5g != 0U && respHasHe != 0U &&
+            (negPhy == UKE_WMI_PHYMODE_11AX_HE80 ||
+             negPhy == UKE_WMI_PHYMODE_11AX_HE160) &&
+            ctx->AssocHeMcs1213Map != 0U) {
+            heMcs1213Map = ctx->AssocHeMcs1213Map;
+        }
 
         UkeWmiZeroMem(&assocP, (UINT32)sizeof(assocP));
         assocP.VdevId         = p->VdevId;
@@ -4734,6 +4845,8 @@ UINT32 UkeWmiStaAssocAndUp(
             assocP.VhtTxMaxMcsNss = 0U;
         }
         if (respHasHe != 0U && negPhy >= UKE_WMI_PHYMODE_11AX_HE20) {
+            UINT32 heMap0 = 0x0000FFFAU;
+            UINT32 heMap1 = 0x0000FFFAU;
             assocP.PeerFlags      |= (UKE_WMI_PEER_FLAG_HE | UKE_WMI_PEER_FLAG_LDPC);
             assocP.HeValid         = 1U;
             assocP.HeCapInfo       = negHeMac;
@@ -4743,8 +4856,18 @@ UINT32 UkeWmiStaAssocAndUp(
             assocP.HeCapPhyInfo[2] = negHePhy2;
             assocP.HeOps           = negHeOps;
             assocP.HeMcsCount      = (negPhy == UKE_WMI_PHYMODE_11AX_HE160) ? 2U : 1U;
-            assocP.HeRxMcsMap      = 0x0000FFFAU;
-            assocP.HeTxMcsMap      = 0x0000FFFAU;
+            if (heMcs1213Map != 0U) {
+                /* wma_he.c: <=80 map goes in bits16..23 of entry0, 160 map
+                 * goes in bits16..23 of entry1 (low byte = supp80, high = supp160). */
+                heMap0 |= (heMcs1213Map & 0xFFU) << 16U;
+                heMap1 |= ((heMcs1213Map >> 8U) & 0xFFU) << 16U;
+            }
+            assocP.HeRxMcsMap      = heMap0;
+            assocP.HeTxMcsMap      = heMap0;
+            if (heMcs1213Map != 0U && negPhy == UKE_WMI_PHYMODE_11AX_HE160) {
+                assocP.HeRxMcsMap2 = heMap1;
+                assocP.HeTxMcsMap2 = heMap1;
+            }
         }
         assocP.PeerCaps       = (UINT32)ctx->MgmtRxAssocRespCapInfo;
         assocP.ListenInterval = 10U;
@@ -4771,7 +4894,12 @@ UINT32 UkeWmiStaAssocAndUp(
                 negPhy != UKE_WMI_PHYMODE_11AC_VHT160) {
                 outResult->NegotiatedCenterFreq2Mhz = 0U;
             }
-            outResult->NegotiatedLinkSpeedKbps = UkeWmiPhyModeToLinkSpeedKbps(negPhy);
+            outResult->NegotiatedHeMcs1213Map = heMcs1213Map;
+            outResult->AssocQcnPresent = ctx->AssocQcnPresent;
+            outResult->AssocQcnSupp80 = ctx->AssocQcnHeMcs13Supp80;
+            outResult->AssocQcnSupp160 = ctx->AssocQcnHeMcs13Supp160;
+            outResult->NegotiatedLinkSpeedKbps =
+                UkeWmiPhyModeToLinkSpeedKbpsEx(negPhy, heMcs1213Map);
         }
 
         rc = UkeWmiSendPeerAssoc(ctx, &assocP);
@@ -5020,7 +5148,8 @@ UINT32 UkeWmiStaChannelSwitch(
         outResult->NewCenter1Mhz    = targetCenter1;
         outResult->NewCenter2Mhz    = targetCenter2;
         outResult->NewPhyMode       = targetPhy;
-        outResult->NewLinkSpeedKbps = UkeWmiPhyModeToLinkSpeedKbps(targetPhy);
+        outResult->NewLinkSpeedKbps =
+            UkeWmiPhyModeToLinkSpeedKbpsEx(targetPhy, p->HeMcs1213Map);
     }
     return UKE_WMI_OK;
 }

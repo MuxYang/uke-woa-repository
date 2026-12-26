@@ -250,6 +250,7 @@ typedef struct _UKE_WIFI_DEV_CTX {
     UINT8               ConnectedSsid[32];
     INT32               ConnectedRssi;
     UINT32              ConnectedLinkSpeedKbps;
+    UINT32              ConnectedHeMcs1213Map;
     UINT32              ConnectedMissedScans;
     UINT32              ConnectedMissedScansMax;
     volatile LONG64     LastConnectedActivityUs;
@@ -553,6 +554,7 @@ static VOID UkeWifiClearConnectionState(
     RtlZeroMemory(DevCtx->ConnectedSsid, sizeof(DevCtx->ConnectedSsid));
     DevCtx->ConnectedRssi = 0;
     DevCtx->ConnectedLinkSpeedKbps = 0U;
+    DevCtx->ConnectedHeMcs1213Map = 0U;
     DevCtx->ConnectedMissedScans = 0U;
     DevCtx->PtkInstalled = 0U;
     DevCtx->GtkInstalled = 0U;
@@ -2816,6 +2818,10 @@ static VOID UkeWifiHandleTaskConnect(_In_ PUKE_WIFI_DEV_CTX DevCtx, _In_ const U
     UkeWpssWifiWriteDiag(L"WifiConnBwMhz", (ULONG)connParams->ApBwMhz);
     UkeWpssWifiWriteDiag(L"WifiConnPhyMode", connRes->NegotiatedPhyMode);
     UkeWpssWifiWriteDiag(L"WifiConnLinkKbps", connRes->NegotiatedLinkSpeedKbps);
+    UkeWpssWifiWriteDiag(L"WifiAssocQcnPresent", connRes->AssocQcnPresent);
+    UkeWpssWifiWriteDiag(L"WifiAssocQcnSupp80", connRes->AssocQcnSupp80);
+    UkeWpssWifiWriteDiag(L"WifiAssocQcnSupp160", connRes->AssocQcnSupp160);
+    UkeWpssWifiWriteDiag(L"WifiHeMcs1213Map", connRes->NegotiatedHeMcs1213Map);
     if (wmiErr == UKE_WMI_OK) {
         UkeWpssWifiWriteDiag(L"WifiAuthStatus", (ULONG)connRes->AuthStatus);
         UkeWpssWifiWriteDiag(L"WifiAssocStatus", (ULONG)connRes->AssocStatus);
@@ -2854,6 +2860,7 @@ static VOID UkeWifiHandleTaskConnect(_In_ PUKE_WIFI_DEV_CTX DevCtx, _In_ const U
         }
         DevCtx->ConnectedRssi            = UkeWifiBssClampRssi(targetBss->RssiDbm);
         DevCtx->ConnectedLinkSpeedKbps   = linkKbps;
+        DevCtx->ConnectedHeMcs1213Map    = connRes->NegotiatedHeMcs1213Map;
         DevCtx->ConnectedMissedScans     = 0U;
         DevCtx->CsaPending               = FALSE;
         DevCtx->CsaWorkQueued            = FALSE;
@@ -3379,6 +3386,7 @@ static VOID UkeWifiHandleInternalCsaSwitch(_In_ PUKE_WIFI_DEV_CTX DevCtx, _In_ W
         csaP.NewCenter2Mhz  = DevCtx->CsaTargetCenter2Mhz;
         csaP.NewBwMhz       = (UINT32)DevCtx->CsaTargetBwMhz;
         csaP.CurrentPhyMode = DevCtx->ConnectedPhyMode;
+        csaP.HeMcs1213Map   = DevCtx->ConnectedHeMcs1213Map;
         csaP.BeaconInterval = DevCtx->ConnectedBeaconInterval;
         csaP.HeOps          = DevCtx->ConnectedHeOps;
         csaP.IsMfp          = DevCtx->ConnectedIsMfp;
@@ -4497,7 +4505,7 @@ static NTSTATUS NTAPI UkeWifiEvtCreateAdapter(
         return status;
     }
 
-    NET_ADAPTER_LINK_LAYER_CAPABILITIES_INIT(&llCaps, 2401000000ULL, 2401000000ULL);
+    NET_ADAPTER_LINK_LAYER_CAPABILITIES_INIT(&llCaps, 2882300000ULL, 2882300000ULL);
     NetAdapterSetLinkLayerCapabilities(adapter, &llCaps);
     NetAdapterSetLinkLayerMtuSize(adapter, 1500U);
 
