@@ -56,8 +56,8 @@ def main() -> int:
     mit = [d for d in drivers if d["license"] == "MIT"]
     gpl = [d for d in drivers if d["license"] != "MIT"]
 
-    if len(mit) != 27:
-        problems.append(f"expected 27 MIT drivers, found {len(mit)}")
+    if len(mit) != 28:
+        problems.append(f"expected 28 MIT drivers, found {len(mit)}")
     if len(gpl) != 1 or gpl[0]["name"] != "uke-touch-thp":
         problems.append(f"expected one GPL component uke-touch-thp, found {[d['name'] for d in gpl]}")
 

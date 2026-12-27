@@ -245,8 +245,8 @@ def build_cyclonedx_15(drivers: list[dict], refs: list[dict], snapshot: dict) ->
 
 def validate_inputs(drivers: list[dict], refs: list[dict], hw_db: dict) -> list[str]:
     errors: list[str] = []
-    if len(drivers) != 28:
-        errors.append(f"expected 28 manifest components, got {len(drivers)}")
+    if len(drivers) != 29:
+        errors.append(f"expected 29 manifest components, got {len(drivers)}")
     for ref in refs:
         if "usage_class" not in ref:
             errors.append(f"references.json missing usage_class for {ref.get('repo')}")

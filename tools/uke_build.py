@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Unified Phase 0 ARM64 WDK build, host test, UFS import, InfVerif & compdb entry.
 
-Orchestrates all 27 MIT drivers + gpl/uke-touch-thp from tools/manifest/drivers.json,
+Orchestrates all 28 MIT drivers + gpl/uke-touch-thp from tools/manifest/drivers.json,
 auto-discovers MSVC/SDK/WDK (or fetches pinned WDK 10.0.26100.6584 NuGet packages
 with SHA-256 verification), enforces the uke-ufs storport.sys-only import gate,
 validates all 24 INF files with InfVerif /v, and exports a real WDK compilation
