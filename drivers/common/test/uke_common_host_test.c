@@ -179,6 +179,10 @@ static void TestRpmhAggregator(void)
     hw.LogCount = 0U;
     CHECK(UkeRpmhVoteBcm(&agg, cWifi, "MM0", 40U, 200U) == UKE_STATUS_OK, "MM0 client2");
     CHECK(hw.Log[0].Data == ((1U << 30) | (1U << 29) | (100U << 14) | 200U), "BCM component-wise MAX(x,y)");
+    CHECK(UkeRpmhBindBcmAddr(&agg, "MC4", 0x50058U) == UKE_STATUS_OK, "Bind MC4");
+    CHECK(UkeRpmhVoteBcm(&agg, cWifi, "MC4", 0U, 16091U) == UKE_STATUS_OK, "MC4 vote");
+    CHECK(UkeRpmhFindBcmNameByAddr(&agg, 0x50058U) != NULL &&
+          strcmp(UkeRpmhFindBcmNameByAddr(&agg, 0x50058U), "MC4") == 0, "FindBcmNameByAddr MC4");
 
     /* Reverse address lookup + direct hlvl ARC vote (used by Vote*ByAddr arbiter methods) */
     CHECK(UkeRpmhFindVrmNameByAddr(&agg, 0x30200U) != NULL &&

@@ -39,7 +39,8 @@ static const UKE_RPMH_BCM_SPEC kSm7675BcmSpecs[UKE_RPMH_MAX_BCM_NODES] = {
     { "SH0" },
     { "MC0" },
     { "CN0" },
-    { "ACV" }
+    { "ACV" },
+    { "MC4" }  /* DDR frequency BCM, used by the DDR DCVS governor */
 };
 
 const UKE_RPMH_VRM_SPEC *UkeRpmhGetVrmSpec(uke_u32 idx)
