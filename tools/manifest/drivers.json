@@ -532,15 +532,35 @@
         "ACPI\\UKEARB00",
         "ROOT\\UKE_SOC_ARB"
       ],
-      "verified": "Host tests pass (12 assertions + 82 Tier-0/1 common assertions incl. GCC BootMask floor); ARM64 KMDF 1.33 /GS /Brepro build + InfVerif + Inf2Cat pass; live-verified on Pad 7 (1.0.0.6, ArbReady=1, 10 active clients, 0 quarantined CBs, zero-crash live I2C controller hot-swap).",
-      "limits": "Arbitrates shared RPMh/VRM/ARC/BCM, apps_smmu, GCC APCS votes, AOSS QMP, and TCSR3 only; uke-ufs remains strictly standalone (ADR-003).",
-      "summary": "SM7675 SoC Resource Arbiter providing typed RPMh aggregation, 7-invariant SMMU allocation with DMA quarantine, refcounted GCC clock votes, QMP, and TCSR3 serialization.",
-      "summary_zh": "SM7675 共享 SoC 资源仲裁驱动（类型化 RPMh 聚合、7 不变量 SMMU 分配与 DMA 隔离、引用计数 GCC 时钟投票、QMP 与 TCSR3 串行化）。",
+      "verified": "Host tests pass (80 assertions); ARM64 KMDF 1.33 /GS /Brepro build + InfVerif + Inf2Cat pass; live-verified on Pad 7 (1.0.0.12, ArbReady=1, CmdDbBcmBound=7, ActiveClients=17, MC4 DDR BCM votes via VoteBcmByAddr under the shared RscLock).",
+      "limits": "Arbitrates shared RPMh/VRM/ARC/BCM (including MC4), apps_smmu, GCC APCS votes, AOSS QMP, and TCSR3; uke-ufs remains strictly standalone (ADR-003), and camera/wpss still have direct APPS RSC TCS writes outside this lock.",
+      "summary": "SM7675 SoC Resource Arbiter providing typed RPMh aggregation, 7-invariant SMMU allocation with DMA quarantine, refcounted GCC clock votes, QMP, and TCSR3 serialization; MC4 DDR BCM support is exposed through VoteBcmByAddr.",
+      "summary_zh": "SM7675 共享 SoC 资源仲裁驱动（类型化 RPMh 聚合、7 不变量 SMMU 分配与 DMA 隔离、引用计数 GCC 时钟投票、QMP 与 TCSR3 串行化，并通过 VoteBcmByAddr 提供 MC4 DDR BCM 支持）。",
       "include": [
         "src",
         "test",
         "inf",
         "build.py"
+      ]
+    },
+    {
+      "name": "uke-ddrdcvs",
+      "source": "uke-ddrdcvs",
+      "dest": "drivers/uke-ddrdcvs",
+      "license": "MIT",
+      "status": "ACCEPTED",
+      "role": "SM7675 DDR bandwidth governor (bwmon5 -> MC4 BCM)",
+      "devices": [],
+      "verified": "Host tests pass (28 assertions, /W4 /WX); ARM64 WDM /W4 /WX build pass; live-verified on Xiaomi Pad 7 (Windows ARM64): bwmon5 idle/1T/2T/4T selects 3194/3690/4237 MHz tiers with arbStatus=0 through uke_soc_arb VoteBcmByAddr; 4T COPY/READ/WRITE 32.30/28.60/37.58 -> 44.43/35.90/50.76 GB/s when MC4 is raised (prototype benchmark).",
+      "limits": "Legacy non-PnP kernel service (no INF; installed with sc.exe/Install-UkeDdrDcvs.ps1). Requires uke-soc-arb 1.0.0.12 or newer (MC4 BCM spec and 24 client slots). It has no unload path (reboot to update); camera/wpss direct RSC TCS paths are not serialized by the arbiter; DDR requests below 3194 MHz remain clamped.",
+      "summary": "SM7675 DDR bandwidth governor using bwmon5 DDR counters and three-tier hysteresis to vote MC4 BCM through uke-soc-arb, with MCCC period self-heal.",
+      "summary_zh": "SM7675 DDR 带宽调频服务：读取 bwmon5 带宽，按三档滞回通过 uke-soc-arb 的 VoteBcmByAddr 投票 MC4 BCM，并带 MCCC 频率自愈。",
+      "include": [
+        "src",
+        "tests",
+        "build.py",
+        "README.md",
+        "Install-UkeDdrDcvs.ps1"
       ]
     },
     {

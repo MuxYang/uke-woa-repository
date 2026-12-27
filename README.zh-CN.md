@@ -22,7 +22,7 @@ Xiaomi Pad 7（`uke`，Qualcomm SM7675，Adreno 732）的 Windows on ARM 驱动�
 
 | 路径 | 内容 |
 |---|---|
-| `drivers/` | 27 个 MIT 驱动 |
+| `drivers/` | 28 个 MIT 驱动 |
 | `gpl/uke-touch-thp/` | GPL-3.0-or-later 离线 THP 解码组件 |
 | `docs/` | 架构、驱动状态、构建、安全、参考、固件 |
 | `tools/` | `uke_build.py`、`verify_repo.py`、`gen_hw_db.py`、`gen_sbom.py`、`cut_release.py`、`sync_from_woa.py`、`apply_license.py` |

@@ -182,6 +182,7 @@ def classify_file(path: Path) -> str:
 MODULE_PREFIXES: dict[str, tuple[str, ...]] = {
     "core-bus": (
         "drivers/common/",
+        "drivers/uke-ddrdcvs/",
         "drivers/uke-soc-arb/",
         "drivers/uke-qtee/",
         "drivers/uke-ppm-pep/",

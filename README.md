@@ -22,7 +22,7 @@ Windows on ARM drivers for the Xiaomi Pad 7 (`uke`, Qualcomm SM7675, Adreno 732)
 
 | Path | Contents |
 |---|---|
-| `drivers/` | 27 MIT-licensed drivers |
+| `drivers/` | 28 MIT-licensed drivers |
 | `gpl/uke-touch-thp/` | GPL-3.0-or-later offline THP decoder |
 | `docs/` | Architecture, driver status, build, safety, references, firmware |
 | `tools/` | `uke_build.py`, `verify_repo.py`, `gen_hw_db.py`, `gen_sbom.py`, `cut_release.py`, `sync_from_woa.py`, `apply_license.py` |
