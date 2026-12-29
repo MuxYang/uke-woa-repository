@@ -3,8 +3,16 @@
 
 static void uke_zero(void* dst, size_t len) {
     uint8_t* p = (uint8_t*)dst;
-    size_t i;
-    for (i = 0u; i < len; ++i) {
+    size_t i = 0u;
+    if ((((uintptr_t)p) & 7u) == 0u) {
+        uint64_t* q = (uint64_t*)dst;
+        size_t words = len / 8u;
+        for (i = 0u; i < words; ++i) {
+            q[i] = 0ull;
+        }
+        i = words * 8u;
+    }
+    for (; i < len; ++i) {
         p[i] = 0u;
     }
 }
@@ -49,12 +57,13 @@ void UkeUfsEncodeNopOut(UKE_UFS_UCD_SLOT* slot, uint8_t taskTag) {
     nop->Hdr.TaskTag = taskTag;
 }
 
-void UkeUfsEncodeQueryFlag(
+void UkeUfsEncodeQueryFlagIndexed(
     UKE_UFS_UCD_SLOT* slot,
     uint8_t taskTag,
     uint8_t isWrite,
     uint8_t opcode,
-    uint8_t idn
+    uint8_t idn,
+    uint8_t index
 ) {
     UKE_UFSHCI_QUERY_UPIU* q;
     uke_zero(slot->ReqBytes, sizeof(slot->ReqBytes));
@@ -65,6 +74,103 @@ void UkeUfsEncodeQueryFlag(
     q->Hdr.QueryFuncOrRsvd = isWrite ? UFS_QUERY_FUNC_STD_WRITE : UFS_QUERY_FUNC_STD_READ;
     q->Opcode = opcode;
     q->Idn = idn;
+    q->Index = index;
+    q->Selector = 0u;
+}
+
+void UkeUfsEncodeQueryFlag(
+    UKE_UFS_UCD_SLOT* slot,
+    uint8_t taskTag,
+    uint8_t isWrite,
+    uint8_t opcode,
+    uint8_t idn
+) {
+    UkeUfsEncodeQueryFlagIndexed(slot, taskTag, isWrite, opcode, idn, 0u);
+}
+
+static uint32_t uke_read_be32(const uint8_t* p) {
+    return ((uint32_t)p[0] << 24) |
+           ((uint32_t)p[1] << 16) |
+           ((uint32_t)p[2] << 8)  |
+           (uint32_t)p[3];
+}
+
+int UkeUfsParseWriteBoosterConfig(
+    const uint8_t* devDesc,
+    uint32_t devDescLen,
+    const uint8_t* unitDesc,
+    uint32_t unitDescLen,
+    uint8_t targetLun,
+    uint8_t* outWbType,
+    uint8_t* outWbIndex,
+    uint32_t* outAllocUnits
+) {
+    uint32_t extFeat;
+    uint8_t wbType;
+    uint32_t allocUnits = 0u;
+    uint8_t wbIndex = 0u;
+
+    if (outWbType != NULL) {
+        *outWbType = 0u;
+    }
+    if (outWbIndex != NULL) {
+        *outWbIndex = 0u;
+    }
+    if (outAllocUnits != NULL) {
+        *outAllocUnits = 0u;
+    }
+    if (devDesc == NULL || devDescLen < UFS_DEV_DESC_WB_MIN_LEN) {
+        return 0;
+    }
+    extFeat = uke_read_be32(devDesc + UFS_DEV_DESC_EXT_FEAT_OFF);
+    if ((extFeat & UFS_DEV_EXT_FEAT_WB_SUP) == 0u) {
+        return 0;
+    }
+    wbType = devDesc[UFS_DEV_DESC_WB_TYPE_OFF];
+    if (wbType == UFS_WB_TYPE_SHARED) {
+        if (devDescLen < UFS_DEV_DESC_WB_SHARED_MIN_LEN) {
+            return 0;
+        }
+        allocUnits = uke_read_be32(devDesc + UFS_DEV_DESC_WB_SHARED_ALLOC_OFF);
+        wbIndex = 0u;
+    } else if (wbType == UFS_WB_TYPE_LU_DEDICATED) {
+        if (unitDesc == NULL || unitDescLen < UFS_UNIT_DESC_WB_MIN_LEN) {
+            return 0;
+        }
+        allocUnits = uke_read_be32(unitDesc + UFS_UNIT_DESC_WB_ALLOC_OFF);
+        wbIndex = targetLun;
+    } else {
+        return 0;
+    }
+    if (allocUnits == 0u) {
+        return 0;
+    }
+    if (outWbType != NULL) {
+        *outWbType = wbType;
+    }
+    if (outWbIndex != NULL) {
+        *outWbIndex = wbIndex;
+    }
+    if (outAllocUnits != NULL) {
+        *outAllocUnits = allocUnits;
+    }
+    return 1;
+}
+
+uint32_t UkeUfsEncodeUtriacr(uint32_t count, uint32_t timeout) {
+    if (count == 0u || timeout == 0u) {
+        return 0u;
+    }
+    if (count > UFS_UTRIACR_IACTH_MAX) {
+        count = UFS_UTRIACR_IACTH_MAX;
+    }
+    if (timeout > UFS_UTRIACR_IATOVAL_MAX) {
+        timeout = UFS_UTRIACR_IATOVAL_MAX;
+    }
+    return UFS_UTRIACR_IAEN |
+           UFS_UTRIACR_IAPWEN |
+           (count << UFS_UTRIACR_IACTH_SHIFT) |
+           timeout;
 }
 
 void UkeUfsEncodeQueryDesc(
@@ -214,8 +320,10 @@ void UkeUfsEncodeCommand(
 ) {
     UKE_UFSHCI_COMMAND_UPIU* cmd;
     uint8_t copyLen;
-    uke_zero(slot->ReqBytes, sizeof(slot->ReqBytes));
-    uke_zero(slot->RespBytes, sizeof(slot->RespBytes));
+    /* Only zero the 32B Command UPIU and 64B Response UPIU prefix to avoid
+     * wasting 160B of uncached DMA-coherent writes on every 4K I/O. */
+    uke_zero(slot->ReqBytes, sizeof(UKE_UFSHCI_COMMAND_UPIU));
+    uke_zero(slot->RespBytes, 64u);
     cmd = (UKE_UFSHCI_COMMAND_UPIU*)slot->ReqBytes;
     cmd->Hdr.TransType = UFS_UPIU_TX_COMMAND;
     if (dataDirection == UFS_TRD_DD_READ) {

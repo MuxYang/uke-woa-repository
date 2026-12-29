@@ -48,6 +48,15 @@ This addresses the 2026-12-18 Pad 7 `0x154` incident, where nine successful
 item. It is not enabled until controller idle, AHIT fallback, and dump recovery
 telemetry are proven across S0/S3/S4 and Modern Standby cycles.
 
+## v1.0.0.15 (Performance)
+
+- **HS-G5 opt-in negotiation**: Allows `HighSpeedGearMode = 1..5` while keeping the safe default at `3` (`5` is opt-in via registry pending Rate-A/Rate-B validation across SKUs). Uses M-PHY `0x009F` (`RX_HS_ADAPT_INITIAL_CAPABILITY`) for `Gear >= 4` (removed erroneous `0x00A1` `RX_MODE` read), steps down `HS-G5 -> HS-G4 -> HS-G3` on link-change failure, and caps `IS.UPMS` wait to `50 ms` per gear while `InReset` is set so fallback fits inside the `250 ms` reset stall budget.
+- **WriteBooster (opt-in)**: Adds `WriteBoosterEnable` (default `0`) and skips enablement when `ReadOnlyMode = 1` or in dump mode. When enabled, queries device/unit descriptors and sets `fWriteBoosterEn` (`0x0E`) plus `fWriteBoosterBufferFlushDuringHibernate` (`0x10`) only (leaving active-state flush `0x0F` off). Telemetry `ConfigFlags` bits 3–6 report support, enablement, shared type, and hibernate-flush state.
+- **Interrupt aggregation (`UTRIACR`, opt-in)**: Adds `InterruptAggrCount` (default `0`, disabled) and `InterruptAggrTimeout` (default `1` × 40 µs) while setting `UTRD.Dw0[24]` (`I`) for queue-depth-1 commands when active. Telemetry `ConfigFlags` bit 7 reports `UTRIACR` active.
+- **Transfer & host-side optimizations**: Expands `UFS_MAX_PRDT_ENTRIES` to `168` (`UFS_MAX_XFER_BYTES` to `1 MiB`, keeping `1,152 B` `TailPad` ≥ `1,032 B` for 64 UNMAP descriptors), adds `UkeUfsDmaWriteBarrier`/`UkeUfsDmaReadBarrier`/`UkeUfsSlotReleaseBarrier` ARM64 barriers, caches `StorPortGetScatterGatherList` in `HwBuildIo` (cleared symmetrically on completion/error/abort/reset), enables `STOR_PERF_DPC_REDIRECTION`, uses 64-bit aligned `uke_zero`, and trims UPIU zeroing in `UkeUfsEncodeCommand`.
+
+`UKE_UFS_DUMP_DATA_VERSION` is bumped to `3` to reflect the new `UKE_UFS_CONFIG` fields. `UDG0` remains v2 from `1.0.0.14` (`#45`).
+
 ## Earlier verification
 
 v1.0.0.5: Fixed DIRQL `UkeUfsInterrupt` W1C ordering (`UFS_REG_IS` cleared with full `__dsb(_ARM64_BARRIER_SY)` barrier before sampling `UFS_REG_UTRLDBR`, plus bounded drain loop), added `StorPortSynchronizeAccess` slot synchronization across `HwStorStartIo`/`Abort`/`ResetLun`/`ResetBus`, and moved slot release after response decode; live-verified on Pad 7 under concurrent 4-worker random 4K/64K write/flush/read + DVFS stress with 0 Event ID 129/153 stalls. Builds cleanly on v1.0.0.4 boot-drive & dump-mode compliance, strictly read-only WLUN `0xC4` RPMB bridge (`"UKERPMB0"`), and surgical GPT-metadata-only A/B slot switch (`"UKEGPT00"`).
