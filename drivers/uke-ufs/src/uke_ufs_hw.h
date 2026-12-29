@@ -142,11 +142,24 @@ extern "C" {
 #define UFS_ADAPT_INITIAL                0x01u
 #define UFS_ADAPT_NO_ADAPT               0x03u
 
+/* UTRIACR (0x4C) interrupt aggregation bits */
+#define UFS_UTRIACR_IAEN          (1u << 31)
+#define UFS_UTRIACR_IAPWEN        (1u << 24)
+#define UFS_UTRIACR_CTR           (1u << 16)
+#define UFS_UTRIACR_IACTH_SHIFT   8u
+#define UFS_UTRIACR_IACTH_MAX     31u
+#define UFS_UTRIACR_IATOVAL_MAX   255u
+#define UFS_UTRIACR_DEFAULT_COUNT   0u /* Opt-in; validate against UDG0 v2 MissedIrqCount before enabling */
+#define UFS_UTRIACR_DEFAULT_TIMEOUT 1u /* 40 us tick */
+#define UFS_UPMS_TIMEOUT_MS         500u
+#define UFS_UPMS_RESET_TIMEOUT_MS   50u /* Keep G5->G4->G3 step-down within 250 ms ResetStallUsRemaining */
+
 /* UTRD / PRDT / UPIU definitions */
 #define UFS_TRD_CMD_TYPE_STORAGE  0x01u
 #define UFS_TRD_DD_NONE           0x00u
 #define UFS_TRD_DD_WRITE          0x01u
 #define UFS_TRD_DD_READ           0x02u
+#define UFS_TRD_INT_CMD           (1u << 24)
 #define UFS_TRD_OCS_INIT          0x0Fu
 #define UFS_TRD_OCS_SUCCESS       0x00u
 
@@ -180,16 +193,32 @@ extern "C" {
 #define UFS_QUERY_OP_WRITE_ATTR   0x04u
 #define UFS_QUERY_OP_READ_FLAG    0x05u
 #define UFS_QUERY_OP_SET_FLAG     0x06u
-#define UFS_QUERY_FLAG_DEVICE_INIT 0x01u
-#define UFS_QUERY_ATTR_BOOT_LUN_EN 0x00u
+#define UFS_QUERY_FLAG_DEVICE_INIT           0x01u
+#define UFS_QUERY_FLAG_WB_EN                 0x0Eu
+#define UFS_QUERY_FLAG_WB_BUFF_FLUSH_EN      0x0Fu
+#define UFS_QUERY_FLAG_WB_BUFF_FLUSH_HIBERN8 0x10u
+#define UFS_QUERY_ATTR_BOOT_LUN_EN           0x00u
+
+/* JEDEC UFS 3.1/4.0 WriteBooster descriptor offsets */
+#define UFS_DEV_DESC_EXT_FEAT_OFF            0x4Fu /* 4-byte BE */
+#define UFS_DEV_EXT_FEAT_WB_SUP              0x00000100u /* bit 8 */
+#define UFS_DEV_DESC_WB_PRESRV_OFF           0x53u
+#define UFS_DEV_DESC_WB_TYPE_OFF             0x54u
+#define UFS_DEV_DESC_WB_SHARED_ALLOC_OFF     0x55u /* 4-byte BE */
+#define UFS_DEV_DESC_WB_MIN_LEN              0x55u
+#define UFS_DEV_DESC_WB_SHARED_MIN_LEN       0x59u
+#define UFS_UNIT_DESC_WB_ALLOC_OFF           0x29u /* 4-byte BE */
+#define UFS_UNIT_DESC_WB_MIN_LEN             0x2Du
+#define UFS_WB_TYPE_LU_DEDICATED             0x00u
+#define UFS_WB_TYPE_SHARED                   0x01u
 
 #define UFS_MAX_TRD_SLOTS         32u
 #define UFS_MAX_INTERNAL_SLOT     31u
 #define UFS_MAX_SCSI_SLOTS        31u /* Slots 0..30 for SCSI, Slot 31 for init/internal */
 #define UFS_MAX_TMRD_SLOTS        8u
-#define UFS_MAX_PRDT_ENTRIES      128u
+#define UFS_MAX_PRDT_ENTRIES      168u /* Leaves 1152 B TailPad (>= 1032 B for 64 UNMAP descriptors) */
 #define UFS_MAX_PRDT_SEG_BYTES    0x40000u /* 256 KiB per PRDT entry per JESD223 */
-#define UFS_MAX_XFER_BYTES        (512u * 1024u)
+#define UFS_MAX_XFER_BYTES        (1024u * 1024u)
 
 /* Dump/hibernation mode caps: <= 32 KiB noncached pool (Microsoft boot-drive restriction) */
 #define UFS_DUMP_MAX_SCSI_SLOTS   1u
@@ -309,6 +338,7 @@ _Static_assert(sizeof(UKE_UFSHCI_RESPONSE_UPIU) == 52, "Response UPIU must be 52
 _Static_assert(sizeof(UKE_UFSHCI_QUERY_UPIU) == 32, "Query UPIU must be 32 bytes");
 _Static_assert(sizeof(UKE_UFSHCI_NOP_UPIU) == 32, "NOP UPIU must be 32 bytes");
 _Static_assert(sizeof(UKE_UFS_UCD_SLOT) == UFS_UCD_SLOT_STRIDE_BYTES, "UCD slot must be 4096 bytes");
+_Static_assert(sizeof(((UKE_UFS_UCD_SLOT*)0)->TailPad) >= 1032u, "UCD TailPad must fit 64 UNMAP descriptors (8 + 64 * 16 bytes)");
 _Static_assert(offsetof(UKE_UFS_UCD_SLOT, RespBytes) == UFS_UCD_RESP_OFFSET_BYTES, "Response offset mismatch");
 _Static_assert(offsetof(UKE_UFS_UCD_SLOT, Prdt) == UFS_UCD_PRDT_OFFSET_BYTES, "PRDT offset mismatch");
 #endif

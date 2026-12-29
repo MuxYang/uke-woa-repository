@@ -263,6 +263,8 @@ int main(void) {
     CHECK(sizeof(UKE_UFSHCI_QUERY_UPIU) == 32u);
     CHECK(sizeof(UKE_UFSHCI_NOP_UPIU) == 32u);
     CHECK(sizeof(UKE_UFS_UCD_SLOT) == 4096u);
+    CHECK(sizeof(slot.TailPad) == 1152u);
+    CHECK(sizeof(slot.TailPad) >= 1032u); /* 8 B header + 64 * 16 B UNMAP descriptors */
     CHECK(offsetof(UKE_UFS_UCD_SLOT, RespBytes) == 0x80u);
     CHECK(offsetof(UKE_UFS_UCD_SLOT, Prdt) == 0x100u);
 
@@ -308,15 +310,29 @@ int main(void) {
         CHECK(slot.Prdt[1].DbAddr == 0x80005000u);
         CHECK(slot.Prdt[1].DbAddrU == 0x00000002u);
 
-        /* Splitting >256 KiB single fragment automatically across multiple PRDTs */
+        /* Splitting >256 KiB single fragment automatically across multiple PRDTs (1 MiB -> 4 entries) */
         {
-            UKE_UFS_SG_FRAGMENT bigFrag = { 0x0000000090000000ull, 0x80000u };
+            UKE_UFS_SG_FRAGMENT bigFrag = { 0x0000000090000000ull, 0x100000u };
             uint32_t splitTotal = 0u;
             uint16_t splitN = UkeUfsEncodePrdtFromFragments(slot.Prdt, UFS_MAX_PRDT_ENTRIES, &bigFrag, 1u, &splitTotal);
-            CHECK(splitN == 2u);
-            CHECK(splitTotal == 0x80000u);
+            CHECK(splitN == 4u);
+            CHECK(splitTotal == 0x100000u);
             CHECK(slot.Prdt[0].DbAddr == 0x90000000u && slot.Prdt[0].DbCount == 0x3FFFFu);
-            CHECK(slot.Prdt[1].DbAddr == 0x90040000u && slot.Prdt[1].DbCount == 0x3FFFFu);
+            CHECK(slot.Prdt[3].DbAddr == 0x900C0000u && slot.Prdt[3].DbCount == 0x3FFFFu);
+        }
+
+        /* PRDT capacity boundary (168 entries fit in 4096-byte UCD slot with 1152 B TailPad; 169 rejected) */
+        {
+            UKE_UFS_SG_FRAGMENT manyFrags[UFS_MAX_PRDT_ENTRIES + 1u];
+            uint32_t i;
+            uint32_t capTotal = 0u;
+            for (i = 0u; i < UFS_MAX_PRDT_ENTRIES + 1u; ++i) {
+                manyFrags[i].PhysAddr = 0x10000000ull + ((uint64_t)i * 4096ull);
+                manyFrags[i].Length = 4096u;
+            }
+            CHECK(UkeUfsEncodePrdtFromFragments(slot.Prdt, UFS_MAX_PRDT_ENTRIES, manyFrags, UFS_MAX_PRDT_ENTRIES, &capTotal) == UFS_MAX_PRDT_ENTRIES);
+            CHECK(capTotal == UFS_MAX_PRDT_ENTRIES * 4096u);
+            CHECK(UkeUfsEncodePrdtFromFragments(slot.Prdt, UFS_MAX_PRDT_ENTRIES, manyFrags, UFS_MAX_PRDT_ENTRIES + 1u, NULL) == 0u);
         }
 
         /* Unaligned fragment rejection */
@@ -534,8 +550,10 @@ int main(void) {
             CHECK(UkeUfsBuildDumpRwChunk(w10, sizeof(w10), 65536u, 2u, UFS_TRD_DD_WRITE, chunk) == 0u);
             CHECK(UkeUfsBuildDumpRwChunk(w10, sizeof(w10), 65532u, 0u, UFS_TRD_DD_WRITE, chunk) == 0u);
             CHECK(UkeUfsBuildDumpRwChunk(w10, sizeof(w10), 65536u, 0u, UFS_TRD_DD_READ, chunk) == 0u);
-            w10[4] = 0x3Au;
-            w10[5] = 0xFFu;
+            w10[2] = (uint8_t)(((UFS_UKE_WINDOWS_FIRST - 1ull) >> 24) & 0xFFu);
+            w10[3] = (uint8_t)(((UFS_UKE_WINDOWS_FIRST - 1ull) >> 16) & 0xFFu);
+            w10[4] = (uint8_t)(((UFS_UKE_WINDOWS_FIRST - 1ull) >> 8) & 0xFFu);
+            w10[5] = (uint8_t)((UFS_UKE_WINDOWS_FIRST - 1ull) & 0xFFu);
             CHECK(!UkeUfsIsWriteAllowed(0u, 0u, w10, sizeof(w10), 0u,
                                         UFS_UKE_WINDOWS_FIRST, UFS_UKE_WINDOWS_LAST));
             memset(w10 + 2, 0xFF, 4u);
@@ -732,6 +750,66 @@ int main(void) {
     test_runtime_diag_v2_layout();
     test_reset_capture();
     CHECK((UFS_IS_DUMP_MASK & UFS_IS_UE) == 0u);
+
+    /* 9. WriteBooster descriptor parser (UFS 4.0 shared, UFS 3.1 LU-dedicated, fallback) & UTRIACR */
+    {
+        uint8_t devDesc[UFS_DEV_DESC_WB_SHARED_MIN_LEN];
+        uint8_t unitDesc[UFS_UNIT_DESC_WB_MIN_LEN];
+        uint8_t wbType = 0xFFu;
+        uint8_t wbIdx = 0xFFu;
+        uint32_t allocUnits = 0xFFFFFFFFu;
+        const UKE_UFSHCI_QUERY_UPIU* q = (const UKE_UFSHCI_QUERY_UPIU*)slot.ReqBytes;
+
+        /* Indexed flag encoding for LU-dedicated WB */
+        UkeUfsEncodeQueryFlagIndexed(&slot, 0xB4u, 1u, UFS_QUERY_OP_SET_FLAG, UFS_QUERY_FLAG_WB_EN, 2u);
+        CHECK(q->Opcode == UFS_QUERY_OP_SET_FLAG && q->Idn == UFS_QUERY_FLAG_WB_EN &&
+              q->Index == 2u && q->Selector == 0u);
+
+        /* Unsupported device (bit 8 clear) */
+        memset(devDesc, 0, sizeof(devDesc));
+        memset(unitDesc, 0, sizeof(unitDesc));
+        CHECK(!UkeUfsParseWriteBoosterConfig(devDesc, sizeof(devDesc), unitDesc, sizeof(unitDesc),
+                                             0u, &wbType, &wbIdx, &allocUnits));
+
+        /* UFS 4.0 shared WB buffer */
+        devDesc[UFS_DEV_DESC_EXT_FEAT_OFF + 2u] = 0x01u; /* bit 8 */
+        devDesc[UFS_DEV_DESC_WB_TYPE_OFF] = UFS_WB_TYPE_SHARED;
+        devDesc[UFS_DEV_DESC_WB_SHARED_ALLOC_OFF + 3u] = 0x40u;
+        CHECK(UkeUfsParseWriteBoosterConfig(devDesc, sizeof(devDesc), NULL, 0u,
+                                            0u, &wbType, &wbIdx, &allocUnits) == 1);
+        CHECK(wbType == UFS_WB_TYPE_SHARED && wbIdx == 0u && allocUnits == 0x40u);
+
+        /* Shared WB with truncated descriptor or zero alloc units -> safe fallback */
+        CHECK(!UkeUfsParseWriteBoosterConfig(devDesc, UFS_DEV_DESC_WB_SHARED_MIN_LEN - 1u, NULL, 0u,
+                                             0u, &wbType, &wbIdx, &allocUnits));
+        devDesc[UFS_DEV_DESC_WB_SHARED_ALLOC_OFF + 3u] = 0x00u;
+        CHECK(!UkeUfsParseWriteBoosterConfig(devDesc, sizeof(devDesc), NULL, 0u,
+                                             0u, &wbType, &wbIdx, &allocUnits));
+
+        /* UFS 3.1 LU-dedicated WB buffer */
+        devDesc[UFS_DEV_DESC_WB_TYPE_OFF] = UFS_WB_TYPE_LU_DEDICATED;
+        unitDesc[UFS_UNIT_DESC_WB_ALLOC_OFF + 3u] = 0x10u;
+        CHECK(UkeUfsParseWriteBoosterConfig(devDesc, sizeof(devDesc), unitDesc, sizeof(unitDesc),
+                                            0u, &wbType, &wbIdx, &allocUnits) == 1);
+        CHECK(wbType == UFS_WB_TYPE_LU_DEDICATED && wbIdx == 0u && allocUnits == 0x10u);
+        CHECK(!UkeUfsParseWriteBoosterConfig(devDesc, sizeof(devDesc), NULL, 0u,
+                                             0u, &wbType, &wbIdx, &allocUnits));
+        CHECK(!UkeUfsParseWriteBoosterConfig(devDesc, sizeof(devDesc), unitDesc, UFS_UNIT_DESC_WB_MIN_LEN - 1u,
+                                             0u, &wbType, &wbIdx, &allocUnits));
+
+        /* UTRIACR encoding and safe opt-in defaults */
+        CHECK(UFS_UTRIACR_DEFAULT_COUNT == 0u);
+        CHECK(UFS_UPMS_RESET_TIMEOUT_MS * 3u < 250u);
+        CHECK(UFS_MIB_MPHY_RX_ADAPT_CAP == 0x009Fu);
+        CHECK(UFS_MAX_PRDT_ENTRIES == 168u);
+        CHECK(UkeUfsEncodeUtriacr(UFS_UTRIACR_DEFAULT_COUNT, UFS_UTRIACR_DEFAULT_TIMEOUT) == 0u);
+        CHECK(UkeUfsEncodeUtriacr(0u, 1u) == 0u);
+        CHECK(UkeUfsEncodeUtriacr(8u, 0u) == 0u);
+        CHECK(UkeUfsEncodeUtriacr(8u, 1u) ==
+              (UFS_UTRIACR_IAEN | UFS_UTRIACR_IAPWEN | (8u << 8) | 1u));
+        CHECK(UkeUfsEncodeUtriacr(99u, 999u) ==
+              (UFS_UTRIACR_IAEN | UFS_UTRIACR_IAPWEN | (31u << 8) | 255u));
+    }
     printf("UKE_UFS_HOST_TEST=PASS (%u assertions passed)\n", checks);
     return 0;
 }
